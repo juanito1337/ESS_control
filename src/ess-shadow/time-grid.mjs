@@ -4,6 +4,7 @@ const DAY_MS = 86_400_000;
 
 /** Calendar days advance in UTC only as date labels, never as Berlin instants. */
 export function nextMobilityWindow(nowMs, timezone = PRODUCT_RULES.timezone) {
+  if (timezone !== PRODUCT_RULES.timezone) throw new RangeError('Invalid mobility timezone');
   if (!Number.isSafeInteger(nowMs) || !Number.isFinite(new Date(nowMs).getTime())) {
     throw new RangeError('Invalid mobility instant');
   }

@@ -79,6 +79,17 @@ test('invalid mobility instants and timezones are rejected', () => {
   assert.throws(() => nextMobilityWindow(NOW, 'invalid/timezone'), RangeError);
 });
 
+test('mobility windows reject overrides of the fixed Europe/Berlin timezone', () => {
+  for (const timezone of ['UTC', 'America/New_York', 'Europe/Paris', null]) {
+    assert.throws(() => nextMobilityWindow(NOW, timezone), RangeError, String(timezone));
+  }
+  const expected = { windowId: '2026-11-02@07:00[Europe/Berlin]',
+    windowStartMs: Date.parse('2026-10-30T06:00:00Z'),
+    deadlineMs: Date.parse('2026-11-02T06:00:00Z') };
+  assert.deepEqual(nextMobilityWindow(NOW), expected);
+  assert.deepEqual(nextMobilityWindow(NOW, 'Europe/Berlin'), expected);
+});
+
 // Catch query schema drift and accidental inclusion of identifiers or credentials.
 test('Tibber query requests only the two price lists without credentials or home selection', () => {
   assert.deepEqual(buildTibberGraphqlBody(), { query:
