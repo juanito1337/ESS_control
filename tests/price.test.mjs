@@ -241,3 +241,24 @@ test('rejects invalid evaluation and fetch clocks with structured errors', () =>
     assertRejected(evaluateTibberPrices(hourlyPayload, config, nowMs, invalid));
   }
 });
+
+
+test('partially elapsed current hourly interval contributes only its future minute', () => {
+  const result = evaluate(payload(points([0.1, 0.2, 0.2, 0.4, 0.5])), {}, nowMs + 59 * 60_000);
+  assert.equal(result.horizonComplete, true);
+  assert.deepEqual(result.selectedIntervals, [
+    { startMs: nowMs, endMs: nowMs + 3_600_000, total: 0.1 },
+    { startMs: nowMs + 3_600_000, endMs: nowMs + 7_200_000, total: 0.2 },
+  ]);
+  assert.equal(result.cheapNow, true);
+});
+
+test('last partly overlapping interval contributes only minutes inside the lookahead horizon', () => {
+  const result = evaluate(payload(points([0.3, 0.2, 0.1, 0.4, -1])),
+    { lookaheadHours: 2 }, nowMs + 10 * 60_000);
+  assert.equal(result.horizonComplete, true);
+  assert.deepEqual(result.selectedIntervals, [
+    { startMs: nowMs + 7_200_000, endMs: nowMs + 10_800_000, total: 0.1 },
+    { startMs: nowMs + 3_600_000, endMs: nowMs + 7_200_000, total: 0.2 },
+  ]);
+});

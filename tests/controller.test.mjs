@@ -210,7 +210,9 @@ test('journal save requires exact record and slot before target write', () => {
 
 test('journal-save error prevents first hardware write and retains pending evidence', () => {
   const { result, ctx } = prepared();
-  const failed = transition(result.state, event('IO_ERROR', NOW + 2), ctx);
+  const failed = transition(result.state, event('IO_ERROR', NOW + 2, {
+    source: 'journal', record: persist(result).record, slot: persist(result).slot,
+  }), ctx);
   assert.equal(failed.state.mode, 'FAULT');
   assert.deepEqual(writes(failed), []);
   assert.equal(failed.state.session.status, 'restore_pending');
@@ -264,8 +266,8 @@ test('backward clock jump fails closed and cannot extend a charging session', ()
   const stopped = transition(result.state, event('TICK', nowMs), chargingContext(nowMs));
   assert.equal(stopped.state.mode, 'RESTORING');
   assert.deepEqual(stopped.actions, []);
-  const requested = transition(stopped.state, event('TICK', NOW + 3), chargingContext(NOW + 3));
-  assert.deepEqual(writes(confirmRestore(requested, NOW + 4)), [{ type: 'WRITE_MIN_SOC', value: 20, reason: 'restore_baseline' }]);
+  const requested = transition(stopped.state, event('TICK', nowMs + 5_000), chargingContext(nowMs + 5_000));
+  assert.deepEqual(writes(confirmRestore(requested, nowMs + 5_001)), [{ type: 'WRITE_MIN_SOC', value: 20, reason: 'restore_baseline' }]);
   assert.equal(stopped.state.session.deadlineMs, NOW + 900_001);
 });
 
@@ -791,4 +793,155 @@ test('completion race after a baseline write retains its durable attempt budget'
   assert.equal(final.state.mode, 'DISARMED');
   assert.equal(final.state.session, null);
   assert.equal(final.state.latestRecord.restoreAttempts, 2);
+});
+
+
+function startedAtLaterClock() {
+  const time = NOW + 7_200_000;
+  const ctx = context(time);
+  ctx.price.currentInterval = { startMs: time, endMs: time + 3_600_000, total: 0.2 };
+  const arm = transition(createInitialState(), event('ARM', time), ctx);
+  const preparation = transition(arm.state, event('TICK', time + 1), ctx);
+  const result = save(preparation.state, persist(preparation), time + 2, ctx);
+  assert.equal(result.state.mode, 'CHARGING_TEST');
+  return { result, rollback: time - 3_600_000 };
+}
+
+test('one-hour rollback establishes a five-second recovery epoch and completes from new readback', () => {
+  const { result, rollback } = startedAtLaterClock();
+  const stopped = transition(result.state, event('TICK', rollback), chargingContext(rollback));
+  assert.equal(stopped.state.mode, 'RESTORING');
+  assert.deepEqual(stopped.actions, []);
+  const early = transition(stopped.state, event('TICK', rollback + 4_999), chargingContext(rollback + 4_999));
+  assert.deepEqual(early.actions, []);
+  const requested = transition(early.state, event('TICK', rollback + 5_000), chargingContext(rollback + 5_000));
+  assert.equal(persist(requested)?.record.restoreAttempts, 1);
+  const restored = confirmRestore(requested, rollback + 5_001);
+  assert.deepEqual(writes(restored), [{ type: 'WRITE_MIN_SOC', value: 20, reason: 'restore_baseline' }]);
+  const readback = transition(restored.state, event('MIN_SOC_OBSERVED', rollback + 5_002, {
+    value: 20, observedAtMs: rollback + 5_002,
+  }), context(rollback + 5_002));
+  assert.equal(persist(readback)?.record.status, 'completed');
+  const completed = save(readback.state, persist(readback), rollback + 5_003, context(rollback + 5_003));
+  assert.equal(completed.state.mode, 'DISARMED');
+  assert.equal(completed.state.session, null);
+});
+
+test('rollback rejects baseline observations from before its new recovery epoch', () => {
+  const { result, rollback } = startedAtLaterClock();
+  const stale = transition(result.state, event('MIN_SOC_OBSERVED', rollback, {
+    value: 20, observedAtMs: rollback - 1,
+  }), context(rollback));
+  assert.equal(stale.state.mode, 'RESTORING');
+  assert.deepEqual(stale.actions, []);
+  const fresh = transition(stale.state, event('MIN_SOC_OBSERVED', rollback + 1, {
+    value: 20, observedAtMs: rollback + 1,
+  }), context(rollback + 1));
+  assert.equal(persist(fresh)?.record.status, 'completed');
+  assert.deepEqual(writes(fresh), []);
+});
+
+test('rollback during restore persistence preserves the exact acknowledgement and waits five seconds', () => {
+  const { result, rollback } = startedAtLaterClock();
+  const requested = transition(result.state, event('DISARM', result.state.lastNowMs + 1),
+    chargingContext(result.state.lastNowMs + 1));
+  const acknowledged = save(requested.state, persist(requested), rollback, chargingContext(rollback));
+  assert.equal(acknowledged.state.mode, 'RESTORING');
+  assert.deepEqual(acknowledged.actions, []);
+  const early = transition(acknowledged.state, event('TICK', rollback + 4_999), chargingContext(rollback + 4_999));
+  assert.deepEqual(early.actions, []);
+  const restored = transition(early.state, event('TICK', rollback + 5_000), chargingContext(rollback + 5_000));
+  assert.deepEqual(writes(restored), [{ type: 'WRITE_MIN_SOC', value: 20, reason: 'restore_baseline' }]);
+  assert.equal(restored.state.restoreAttempts, 1);
+});
+
+for (const source of ['tibber', 'soc-input', 'unknown']) {
+  test(`unrelated ${source} error preserves pending restore and its exact journal acknowledgement`, () => {
+    const { result } = started();
+    const requested = transition(result.state, event('DISARM', NOW + 10), chargingContext(NOW + 10));
+    const interrupted = transition(requested.state, event('IO_ERROR', NOW + 11, { source }), chargingContext(NOW + 11));
+    assert.equal(interrupted.state.mode, 'RESTORING');
+    assert.deepEqual(interrupted.state.pendingPersistence, requested.state.pendingPersistence);
+    assert.deepEqual(interrupted.actions, []);
+    const restored = save(interrupted.state, persist(requested), NOW + 12, chargingContext(NOW + 12));
+    assert.deepEqual(writes(restored), [{ type: 'WRITE_MIN_SOC', value: 20, reason: 'restore_baseline' }]);
+  });
+}
+
+test('only the matching journal failure can fault a pending restore transaction', () => {
+  const { result } = started();
+  const requested = transition(result.state, event('DISARM', NOW + 10), chargingContext(NOW + 10));
+  const action = persist(requested);
+  for (const details of [
+    { source: 'journal' },
+    { source: 'journal', record: action.record, slot: 'a' },
+    { source: 'journal', record: { ...action.record, sequence: 99 }, slot: action.slot },
+  ]) {
+    const ignored = transition(requested.state, event('IO_ERROR', NOW + 11, details), chargingContext(NOW + 11));
+    assert.equal(ignored.state.mode, 'RESTORING');
+    assert.deepEqual(ignored.state.pendingPersistence, requested.state.pendingPersistence);
+  }
+  const failed = transition(requested.state, event('IO_ERROR', NOW + 11, {
+    source: 'journal', record: action.record, slot: action.slot,
+  }), chargingContext(NOW + 11));
+  assert.equal(failed.state.mode, 'FAULT');
+  assert.deepEqual(writes(save(failed.state, action, NOW + 12, chargingContext(NOW + 12))), []);
+});
+
+test('unrelated IO error during initial persistence revokes charging but preserves durable completion', () => {
+  const { result, ctx } = prepared();
+  const interrupted = transition(result.state, event('IO_ERROR', NOW + 2, { source: 'tibber' }), ctx);
+  assert.deepEqual(interrupted.state.pendingPersistence, result.state.pendingPersistence);
+  const saved = save(interrupted.state, persist(result), NOW + 3, ctx);
+  assert.deepEqual(writes(saved), []);
+  assert.equal(persist(saved)?.record.status, 'completed');
+});
+
+
+test('rollback requires minimum-SoC telemetry from the new epoch before persisting a restore attempt', () => {
+  const { result, rollback } = startedAtLaterClock();
+  const ctx = chargingContext(rollback);
+  ctx.telemetry.minSoc.observedAtMs = rollback - 1;
+  const stopped = transition(result.state, event('TICK', rollback), ctx);
+  const waiting = transition(stopped.state, event('TICK', rollback + 5_000), ctx);
+  assert.deepEqual(waiting.actions, []);
+  const requested = transition(waiting.state, event('MIN_SOC_OBSERVED', rollback + 5_001, {
+    value: 60, observedAtMs: rollback + 5_001,
+  }), chargingContext(rollback + 5_001));
+  assert.equal(persist(requested)?.record.restoreAttempts, 1);
+});
+
+test('repeated clock rollbacks preserve the durable four-attempt restore budget', () => {
+  let { result, rollback } = startedAtLaterClock();
+  for (let attempt = 1; attempt <= 4; attempt++) {
+    const stopped = transition(result.state, event('TICK', rollback), chargingContext(rollback));
+    assert.deepEqual(stopped.actions, []);
+    const early = transition(stopped.state, event('TICK', rollback + 4_999), chargingContext(rollback + 4_999));
+    assert.deepEqual(early.actions, []);
+    const requested = transition(early.state, event('TICK', rollback + 5_000), chargingContext(rollback + 5_000));
+    assert.equal(persist(requested)?.record.restoreAttempts, attempt);
+    result = confirmRestore(requested, rollback + 5_001);
+    assert.equal(writes(result).length, 1);
+    rollback -= 60_000;
+  }
+  const stopped = transition(result.state, event('TICK', rollback), chargingContext(rollback));
+  assert.deepEqual(stopped.actions, []);
+  const exhausted = transition(stopped.state, event('TICK', rollback + 5_000), chargingContext(rollback + 5_000));
+  assert.equal(exhausted.state.mode, 'FAULT');
+  assert.equal(exhausted.state.session.restoreAttempts, 4);
+  assert.deepEqual(exhausted.actions, []);
+});
+
+test('clock rollback cannot clear a latched external minimum-SoC conflict', () => {
+  const { result, rollback } = startedAtLaterClock();
+  const conflicted = transition(result.state, event('MIN_SOC_OBSERVED', result.state.lastNowMs + 1, {
+    value: 42, observedAtMs: result.state.lastNowMs + 1,
+  }), chargingContext(result.state.lastNowMs + 1));
+  assert.equal(conflicted.state.mode, 'FAULT');
+  const stopped = transition(conflicted.state, event('TICK', rollback), chargingContext(rollback));
+  assert.equal(stopped.state.mode, 'FAULT');
+  assert.equal(stopped.state.reason, 'EXTERNAL_MIN_SOC_CONFLICT');
+  const later = transition(stopped.state, event('TICK', rollback + 5_000), chargingContext(rollback + 5_000));
+  assert.equal(later.state.mode, 'FAULT');
+  assert.deepEqual(later.actions, []);
 });

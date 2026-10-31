@@ -96,7 +96,7 @@ rt.pricePayload = ok ? payload : null;
 rt.fetchedAtMs = ok ? fetchedAtMs : null;
 flow.set('cerbo', rt);
 // Construct a fresh event: HTTP headers, response bodies and error text never reach Debug.
-return { event: { type: ok ? 'TICK' : 'IO_ERROR' } };
+return { event: ok ? { type: 'TICK' } : { type: 'IO_ERROR', source: 'tibber' } };
 `;
 
 const startAdapter = `
@@ -130,10 +130,10 @@ if (rt.bootReadFailed || selected.kind === 'invalid') {
   return [null, { event: { type: 'BOOT' } }];
 }
 // A separate probe never destroys either recovery slot, including on a passive deploy.
-rt.io = { id: rt.epoch + ':' + (++rt.serial), kind: 'probe', filename: rt.prefix + '-probe.json',
+rt.io = { id: rt.epoch + ':' + (++rt.serial), generation: rt.epoch, kind: 'probe', filename: rt.prefix + '-probe.json',
   bytes: '{"probe":"ess-cerbo-test-v1"}\\n' };
 flow.set('cerbo', rt);
-return [{ filename: rt.io.filename, payload: rt.io.bytes, ioId: rt.io.id }, null];
+return [{ filename: rt.io.filename, payload: rt.io.bytes, ioId: rt.io.id, ioGeneration: rt.io.generation }, null];
 `;
 
 const controllerAdapter = `
@@ -147,6 +147,11 @@ if (input.type === 'MIN_SOC_OBSERVED') {
   event = { ...event, ...rt.telemetry.minSoc };
 }
 if (input.type === 'JOURNAL_SAVED') event = { ...event, record: input.record, slot: input.slot };
+if (input.type === 'IO_ERROR') {
+  event.source = ['journal', 'tibber', 'soc-input', 'min-soc-input', 'ess-output'].includes(input.source)
+    ? input.source : 'unknown';
+  if (event.source === 'journal') event = { ...event, record: input.record, slot: input.slot };
+}
 if (rt.prefix && rt.prefix !== rt.config.config.stateFilePrefix) rt.journal.ready = false;
 const price = evaluateTibberPrices(rt.pricePayload, rt.config.config, nowMs, rt.fetchedAtMs);
 const result = transition(rt.state || createInitialState(), event, {
@@ -185,25 +190,27 @@ if (!rt || rt.io || !rt.journal.ready || !pending || action?.type !== 'PERSIST_R
 const bytes = JSON.stringify(action.record) + '\\n';
 if (decodeJournalSlot(bytes, action.slot).kind !== 'valid') return null;
 rt.usedTicket = msg.ticket;
-rt.io = { id: rt.epoch + ':' + (++rt.serial), kind: 'save', filename: rt.prefix + '-' + action.slot + '.json',
+rt.io = { id: rt.epoch + ':' + (++rt.serial), generation: rt.epoch, kind: 'save', filename: rt.prefix + '-' + action.slot + '.json',
   bytes, record: action.record, slot: action.slot };
 flow.set('cerbo', rt);
-return { filename: rt.io.filename, payload: rt.io.bytes, ioId: rt.io.id };
+return { filename: rt.io.filename, payload: rt.io.bytes, ioId: rt.io.id, ioGeneration: rt.io.generation };
 `;
 
 const verifyAdapter = `
 const rt = flow.get('cerbo');
 const io = rt?.io;
-if (!io || msg.ioId !== io.id) return null;
+if (!io || io.generation !== rt.epoch || msg.ioId !== io.id ||
+    msg.ioGeneration !== io.generation || msg.filename !== io.filename) return null;
 rt.io = null;
-const exact = !msg.error && msg.filename === io.filename && msg.payload === io.bytes &&
+const exact = !msg.error && msg.payload === io.bytes &&
   (io.kind === 'probe' || decodeJournalSlot(msg.payload, io.slot).kind === 'valid');
 if (!exact) {
   rt.journal.ready = false;
   const boot = !rt.booted;
   rt.booted = true;
   flow.set('cerbo', rt);
-  return { event: { type: boot ? 'BOOT' : 'IO_ERROR' } };
+  return { event: boot ? { type: 'BOOT' }
+    : { type: 'IO_ERROR', source: 'journal', record: io.record, slot: io.slot } };
 }
 rt.journal.ready = true;
 if (io.kind === 'probe') {
@@ -255,7 +262,9 @@ if (action.reason === 'test_target') {
 } else {
   if (state.mode !== 'RESTORING' || action.value !== session.baselineMinSoc ||
       sample.value !== session.targetSoc || record.restoreAttempts < 1 || record.restoreAttempts > 4 ||
-      state.restoreWriteAtMs === null || nowMs < state.restoreWriteAtMs) return null;
+      state.restoreWriteAtMs === null || nowMs < state.restoreWriteAtMs ||
+      (state.recoveryNotBeforeMs !== null && nowMs < state.recoveryNotBeforeMs) ||
+      (state.recoveryEpochStartedAtMs !== null && sample.observedAtMs < state.recoveryEpochStartedAtMs)) return null;
 }
 // The sole physical output receives only the integer value, never an input message.
 return { payload: action.value };
@@ -282,11 +291,22 @@ if (source === 'tibber-http') {
 }
 if (source === 'soc-input') rt.telemetry.soc = null;
 if (source === 'min-soc-input') rt.telemetry.minSoc = null;
-if (source === 'journal-writer') { rt.journal.ready = false; rt.io = null; }
-const boot = !rt.booted && rt.started && source === 'journal-writer';
-if (boot) rt.booted = true;
+if (source === 'journal-writer') {
+  const io = rt.io;
+  // Status has no operation identity; stale/uncorrelated catches are diagnostic only.
+  if (!msg.error || !io || io.generation !== rt.epoch || msg.ioId !== io.id ||
+      msg.ioGeneration !== io.generation || msg.filename !== io.filename) return null;
+  rt.journal.ready = false;
+  rt.io = null;
+  const boot = !rt.booted && rt.started;
+  if (boot) rt.booted = true;
+  flow.set('cerbo', rt);
+  return { event: boot ? { type: 'BOOT' }
+    : { type: 'IO_ERROR', source: 'journal', record: io.record, slot: io.slot } };
+}
 flow.set('cerbo', rt);
-return { event: { type: boot ? 'BOOT' : 'IO_ERROR' } };
+return { event: { type: 'IO_ERROR', source: source === 'tibber-http' ? 'tibber'
+  : ['soc-input', 'min-soc-input', 'ess-output'].includes(source) ? source : 'unknown' } };
 `;
 
 export function buildFlow() {

@@ -56,13 +56,14 @@ export function createInitialState() {
     session: null, startSoc: null, latestRecord: null, latestSlot: null, pendingPersistence: null,
     abortReason: null, testWriteIssued: false, testWriteAtMs: null,
     restoreAttempts: 0, lastRestoreWriteAtMs: null, restoreWriteAtMs: null,
-    restoreWritePending: false, recoveryNotBeforeMs: null,
+    restoreWritePending: false, recoveryNotBeforeMs: null, recoveryEpochStartedAtMs: null,
   };
 }
 
 /**
  * context.config is the complete validateConfig result, not just its config field.
  * JOURNAL_SAVED: {type, nowMs, record, slot}; exact, validated readback is required.
+ * IO_ERROR: {type, nowMs, source}; journal failures also require exact {record, slot}.
  * MIN_SOC_OBSERVED: {type, nowMs, value, observedAtMs}; overrides the context sample.
  * Journal ready=false represents unavailable/invalid storage; null record+slot is empty.
  * PERSIST_RECORD is {type, record, slot}; WRITE_MIN_SOC is {type, value, reason} only.
@@ -73,7 +74,18 @@ export function transition(state, event, context) {
   const nowMs = event?.nowMs;
   const validTime = timestamp(nowMs);
   const backwards = validTime && state.lastNowMs !== null && nowMs < state.lastNowMs;
-  if (validTime) next.lastNowMs = Math.max(nowMs, state.lastNowMs ?? nowMs);
+  if (validTime) next.lastNowMs = nowMs;
+  if (backwards && next.session && state.mode !== 'FAULT') {
+    // Old wall timestamps cannot order new readbacks or delay recovery until the
+    // old clock catches up. Revoke charging and start a conservative recovery epoch.
+    next.recoveryEpochStartedAtMs = nowMs;
+    next.recoveryNotBeforeMs = nowMs + RESTORE_RETRY_MS;
+    next.testWriteAtMs = null;
+    next.restoreWriteAtMs = null;
+    next.lastRestoreWriteAtMs = null;
+    next.abortReason = 'CLOCK_INVALID';
+    if (next.testWriteIssued) next.mode = 'RESTORING';
+  }
   const clockFault = !validTime || backwards;
   const knownEvent = EVENTS.has(event?.type);
   const { config, authorized } = configuration(context?.config);
@@ -86,7 +98,8 @@ export function transition(state, event, context) {
   const minSocAge = ageMs(nowMs, minSoc?.observedAtMs);
   const priceAge = ageMs(nowMs, price?.fetchedAtMs);
   const socFresh = validTime && socValue(soc?.value) && fresh(socAge, config.maxSocAgeSeconds);
-  const minTimeFresh = validTime && fresh(minSocAge, config.maxSocAgeSeconds);
+  const minTimeFresh = validTime && fresh(minSocAge, config.maxSocAgeSeconds) &&
+    (next.recoveryEpochStartedAtMs === null || minSoc?.observedAtMs >= next.recoveryEpochStartedAtMs);
   const minFresh = minTimeFresh && integerSoc(minSoc?.value);
   const priceValid = validTime && price?.ok === true && price.horizonComplete === true &&
     Array.isArray(price.errors) && price.errors.length === 0 && finite(price.currentPrice) &&
@@ -168,6 +181,7 @@ export function transition(state, event, context) {
   const conflict = () => minTimeFresh && finite(minSoc?.value) &&
     minSoc.value !== next.session.baselineMinSoc && minSoc.value !== next.session.targetSoc;
   const baselineObserved = () => minFresh && minSoc.value === next.session.baselineMinSoc &&
+    (next.recoveryEpochStartedAtMs === null || minSoc.observedAtMs > next.recoveryEpochStartedAtMs) &&
     (!next.testWriteIssued || next.testWriteAtMs === null || minSoc.observedAtMs > next.testWriteAtMs) &&
     (next.restoreWriteAtMs === null || minSoc.observedAtMs > next.restoreWriteAtMs);
   const sessionLimitsFit = () =>
@@ -290,8 +304,14 @@ export function transition(state, event, context) {
       return finish();
     }
     if (event?.type === 'IO_ERROR') {
-      if (!next.testWriteIssued || next.pendingPersistence) fault('IO_ERROR');
-      else restore('IO_ERROR');
+      if (event.source === 'journal') {
+        const pending = next.pendingPersistence;
+        // Only the adapter's correlated operation may invalidate persistence.
+        if (pending && event.slot === pending.slot && sameRecord(event.record, pending.record)) fault('IO_ERROR');
+      } else if (!next.testWriteIssued && next.pendingPersistence) {
+        next.abortReason = 'IO_ERROR';
+        next.reason = 'IO_ERROR';
+      } else restore('IO_ERROR');
       return finish();
     }
     if (event?.type === 'JOURNAL_SAVED' && next.pendingPersistence) {
@@ -334,6 +354,7 @@ export function transition(state, event, context) {
         next.restoreWriteAtMs = null;
         next.restoreWritePending = false;
         next.recoveryNotBeforeMs = null;
+        next.recoveryEpochStartedAtMs = null;
         next.abortReason = null;
         disarm('SESSION_COMPLETED');
         return finish();
@@ -432,6 +453,7 @@ export function transition(state, event, context) {
       next.lastRestoreWriteAtMs = null;
       next.restoreWriteAtMs = null;
       next.recoveryNotBeforeMs = null;
+      next.recoveryEpochStartedAtMs = null;
       requestPersistence(next.session, 'start');
     } else {
       next.reason = 'WAITING_FOR_CHEAP_PRICE';

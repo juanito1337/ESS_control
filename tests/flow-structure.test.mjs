@@ -376,8 +376,8 @@ test('journal writer failure preserves pending recovery evidence and blocks rest
   h.time(NOW + 3);
   h.run('controller', { event: { type: 'MIN_SOC_OBSERVED', value: 60 } });
   const restore = h.run('controller', { event: { type: 'DISARM' } });
-  prepareWrite(h, actions(restore)[0]);
-  const failed = h.run('io-error', { error: { source: { id: 'journal-writer' }, message: 'secret' } });
+  const write = prepareWrite(h, actions(restore)[0]);
+  const failed = h.run('io-error', { ...write, error: { source: { id: 'journal-writer' }, message: 'secret' } });
   assert.equal(failed.event.type, 'IO_ERROR');
   assert.deepEqual(actions(h.run('controller', failed)), []);
   assert.equal(h.runtime.state.mode, 'FAULT');
@@ -507,9 +507,111 @@ test('current HTTP catch errors clear prices once and emit a sanitized IO_ERROR'
   const request = h.run('tibber-request', {})[0];
   const failed = { ...request,
     error: { source: { id: 'tibber-http' }, message: 'current timeout test-local-secret' } };
-  assert.deepEqual(h.run('io-error', failed), { event: { type: 'IO_ERROR' } });
+  assert.deepEqual(h.run('io-error', failed), { event: { type: 'IO_ERROR', source: 'tibber' } });
   assert.equal(h.runtime.pricePayload, null);
   assert.equal(h.runtime.fetchedAtMs, null);
   assert.equal(h.runtime.httpPending, null);
   assert.equal(h.run('io-error', failed), null);
+});
+
+
+test('generated controller and guard restore after a one-hour rollback before the old clock catches up', () => {
+  const { h, action } = started();
+  assert.deepEqual(h.run('write-guard', action), { payload: 60 });
+  const rollback = NOW - 3_600_000;
+  h.time(rollback);
+  assert.deepEqual(actions(h.run('controller', { event: { type: 'MIN_SOC_OBSERVED', value: 60 } })), []);
+  assert.equal(h.runtime.state.mode, 'RESTORING');
+  h.time(rollback + 4_999);
+  assert.deepEqual(actions(h.run('controller', { event: { type: 'TICK' } })), []);
+  h.time(rollback + 5_000);
+  const requested = h.run('controller', { event: { type: 'TICK' } });
+  assert.equal(actions(requested)[0]?.action.record.restoreAttempts, 1);
+  const write = prepareWrite(h, actions(requested)[0]);
+  const saved = save(h, write, rollback + 5_001);
+  assert.deepEqual(h.run('write-guard', actions(saved)[0]), { payload: 20 });
+  h.time(rollback + 5_002);
+  const readback = h.run('controller', { event: { type: 'MIN_SOC_OBSERVED', value: 20 } });
+  assert.equal(actions(readback)[0]?.action.record.status, 'completed');
+  save(h, prepareWrite(h, actions(readback)[0]), rollback + 5_003);
+  assert.equal(h.runtime.state.mode, 'DISARMED');
+});
+
+for (const failure of ['http-catch', 'http-response', 'soc-input', 'min-soc-input']) {
+  test(`generated ${failure} provenance preserves an in-flight restore acknowledgement`, () => {
+    const { h, action } = started();
+    h.run('write-guard', action);
+    h.time(NOW + 3);
+    h.run('controller', { event: { type: 'MIN_SOC_OBSERVED', value: 60 } });
+    const restore = h.run('controller', { event: { type: 'DISARM' } });
+    const write = prepareWrite(h, actions(restore)[0]);
+    const pending = plain(h.runtime.state.pendingPersistence);
+    let failed;
+    if (failure.endsWith('-input')) {
+      failed = h.run('io-error', { error: { source: { id: failure }, message: 'private input error' } });
+    } else {
+      const request = h.run('tibber-request', {})[0];
+      failed = failure === 'http-catch'
+        ? h.run('io-error', { ...request, error: { source: { id: 'tibber-http' }, message: 'private HTTP error' } })
+        : h.run('tibber-evaluator', { ...request, statusCode: 500, payload: 'private HTTP response' });
+    }
+    assert.equal(failed.event.source, failure.endsWith('-input') ? failure : 'tibber');
+    assert.ok(!JSON.stringify(failed).includes('private'));
+    assert.deepEqual(actions(h.run('controller', failed)), []);
+    assert.equal(h.runtime.state.mode, 'RESTORING');
+    assert.deepEqual(plain(h.runtime.state.pendingPersistence), pending);
+    let saved = save(h, write, NOW + 4);
+    if (failure === 'min-soc-input') {
+      assert.deepEqual(actions(saved), []);
+      h.time(NOW + 5);
+      saved = h.run('controller', { event: { type: 'MIN_SOC_OBSERVED', value: 60 } });
+    }
+    assert.deepEqual(h.run('write-guard', actions(saved)[0]), { payload: 20 });
+  });
+}
+
+for (const fault of ['stale-id', 'old-generation', 'wrong-message-generation', 'wrong-filename', 'missing-identity', 'status']) {
+  test(`journal writer ${fault} error cannot invalidate a current transaction`, () => {
+    const h = ready();
+    const write = prepareWrite(h, armAndPrepare(h));
+    const message = { ...write, error: { source: { id: 'journal-writer' }, message: 'private disk error' } };
+    if (fault === 'stale-id') message.ioId = '0:999';
+    if (fault === 'old-generation') h.runtime.epoch += 1;
+    if (fault === 'wrong-message-generation') message.ioGeneration += 1;
+    if (fault === 'wrong-filename') message.filename = '/data/wrong-file.json';
+    if (fault === 'missing-identity') delete message.ioId;
+    if (fault === 'status') { delete message.error; message.status = { fill: 'red', source: { id: 'journal-writer' } }; }
+    const before = plain(h.runtime);
+    assert.equal(h.run('io-error', message), null);
+    assert.deepEqual(plain(h.runtime), before);
+    if (fault !== 'old-generation') {
+      const saved = save(h, write);
+      assert.deepEqual(h.run('write-guard', actions(saved)[0]), { payload: 60 });
+    }
+  });
+}
+
+test('matching writer failure carries exact journal provenance once and rejects its late readback', () => {
+  const h = ready();
+  const write = prepareWrite(h, armAndPrepare(h));
+  const expected = plain(h.runtime.state.pendingPersistence);
+  const message = { ...write, error: { source: { id: 'journal-writer' }, message: 'private disk error' } };
+  const failed = h.run('io-error', message);
+  assert.deepEqual(failed.event, { type: 'IO_ERROR', source: 'journal', record: expected.record, slot: expected.slot });
+  assert.equal(h.runtime.journal.ready, false);
+  assert.equal(h.runtime.io, null);
+  assert.deepEqual(actions(h.run('controller', failed)), []);
+  assert.equal(h.runtime.state.mode, 'FAULT');
+  assert.equal(h.run('io-error', message), null);
+  assert.equal(h.run('journal-verify', write), null);
+});
+
+test('matching readback failure carries exact journal provenance to the controller', () => {
+  const h = ready();
+  const write = prepareWrite(h, armAndPrepare(h));
+  const expected = plain(h.runtime.state.pendingPersistence);
+  const failed = h.run('journal-verify', { ...write, payload: 'invalid' });
+  assert.deepEqual(failed.event, { type: 'IO_ERROR', source: 'journal', record: expected.record, slot: expected.slot });
+  h.run('controller', failed);
+  assert.equal(h.runtime.state.mode, 'FAULT');
 });

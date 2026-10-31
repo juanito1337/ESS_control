@@ -95,8 +95,13 @@ export function evaluateTibberPrices(payload, config, nowMs, fetchedAtMs) {
   result.horizonComplete = starts[0] <= nowMs && intervals.at(-1).endMs >= horizonEndMs;
   const candidates = intervals.filter(i => i.endMs > nowMs && i.startMs < horizonEndMs)
     .sort((a, b) => a.total - b.total || a.startMs - b.startMs);
-  // Count whole tariff intervals, including the interval containing now.
-  result.selectedIntervals = candidates.slice(0, Math.ceil(config.cheapWindowMinutes / result.intervalMinutes));
+  // Select whole tariffs, but count only their future coverage inside the horizon.
+  let coveredMs = 0;
+  for (const interval of candidates) {
+    if (coveredMs >= config.cheapWindowMinutes * MINUTE_MS) break;
+    result.selectedIntervals.push(interval);
+    coveredMs += Math.min(interval.endMs, horizonEndMs) - Math.max(interval.startMs, nowMs);
+  }
   result.nextCheapInterval = [...result.selectedIntervals].sort((a, b) => a.startMs - b.startMs)[0] ?? null;
   result.cheapNow = result.currentInterval !== null &&
     result.selectedIntervals.includes(result.currentInterval) &&
