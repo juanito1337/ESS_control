@@ -27,6 +27,11 @@ function context(nowMs = NOW, overrides = {}) {
 const event = (type, nowMs = NOW, details = {}) => ({ type, nowMs, ...details });
 const writes = result => result.actions.filter(action => action.type === 'WRITE_MIN_SOC');
 const persist = result => result.actions.find(action => action.type === 'PERSIST_RECORD');
+function confirmRestore(result, nowMs, ctx = chargingContext(nowMs)) {
+  assert.deepEqual(writes(result), []);
+  assert.equal(persist(result).record.status, 'restore_pending');
+  return save(result.state, persist(result), nowMs, ctx);
+}
 function armed(ctx = context()) {
   const result = transition(createInitialState(), event('ARM'), ctx);
   assert.equal(result.state.mode, 'ARMED');
@@ -236,12 +241,12 @@ test('readiness and price are rechecked after pending persistence', () => {
   }
 });
 
-test('fifteen-minute deadline and forward clock jumps restore immediately', () => {
+test('fifteen-minute deadline and forward clock jumps immediately request durable restore', () => {
   for (const nowMs of [NOW + 900_001, NOW + 9_000_000]) {
     const { result } = started();
     const stopped = transition(result.state, event('TICK', nowMs), chargingContext(nowMs));
     assert.equal(stopped.state.mode, 'RESTORING');
-    assert.deepEqual(writes(stopped), [{ type: 'WRITE_MIN_SOC', value: 20, reason: 'restore_baseline' }]);
+    assert.deepEqual(writes(confirmRestore(stopped, nowMs + 1)), [{ type: 'WRITE_MIN_SOC', value: 20, reason: 'restore_baseline' }]);
   }
 });
 
@@ -249,7 +254,8 @@ test('configured shorter deadline is enforced', () => {
   const { result } = started({ config: liveConfig({ LIVE_TEST_MINUTES: 1 }) });
   const nowMs = NOW + 60_001;
   const ctx = chargingContext(nowMs, { config: liveConfig({ LIVE_TEST_MINUTES: 1 }) });
-  assert.equal(writes(transition(result.state, event('TICK', nowMs), ctx))[0].reason, 'restore_baseline');
+  const requested = transition(result.state, event('TICK', nowMs), ctx);
+  assert.equal(writes(confirmRestore(requested, nowMs + 1))[0].reason, 'restore_baseline');
 });
 
 test('backward clock jump fails closed and cannot extend a charging session', () => {
@@ -257,7 +263,9 @@ test('backward clock jump fails closed and cannot extend a charging session', ()
   const nowMs = NOW + 1;
   const stopped = transition(result.state, event('TICK', nowMs), chargingContext(nowMs));
   assert.equal(stopped.state.mode, 'RESTORING');
-  assert.deepEqual(writes(stopped), [{ type: 'WRITE_MIN_SOC', value: 20, reason: 'restore_baseline' }]);
+  assert.deepEqual(stopped.actions, []);
+  const requested = transition(stopped.state, event('TICK', NOW + 3), chargingContext(NOW + 3));
+  assert.deepEqual(writes(confirmRestore(requested, NOW + 4)), [{ type: 'WRITE_MIN_SOC', value: 20, reason: 'restore_baseline' }]);
   assert.equal(stopped.state.session.deadlineMs, NOW + 900_001);
 });
 
@@ -274,7 +282,7 @@ test('target reached, manual disarm, and io error each restore the baseline', ()
     if (type === 'TICK') ctx.telemetry.soc.value = 60;
     const stopped = transition(result.state, event(type, NOW + 10), ctx);
     assert.equal(stopped.state.mode, 'RESTORING');
-    assert.deepEqual(writes(stopped), [{ type: 'WRITE_MIN_SOC', value: 20, reason: 'restore_baseline' }]);
+    assert.deepEqual(writes(confirmRestore(stopped, NOW + 11)), [{ type: 'WRITE_MIN_SOC', value: 20, reason: 'restore_baseline' }]);
   }
 });
 
@@ -296,7 +304,7 @@ test('price and soc safety failures restore rather than continue charging', () =
     modify(ctx);
     const stopped = transition(result.state, event('TICK', NOW + 10), ctx);
     assert.equal(stopped.state.mode, 'RESTORING');
-    assert.equal(writes(stopped)[0].reason, 'restore_baseline');
+    assert.equal(writes(confirmRestore(stopped, NOW + 11))[0].reason, 'restore_baseline');
   }
 });
 
@@ -332,7 +340,7 @@ test('stale minimum soc waits for fresh readback before restoration', () => {
   const fresh = transition(waiting.state, event('MIN_SOC_OBSERVED', NOW + 20, {
     value: 60, observedAtMs: NOW + 20,
   }), ctx);
-  assert.equal(writes(fresh)[0].value, 20);
+  assert.equal(writes(confirmRestore(fresh, NOW + 21))[0].value, 20);
 });
 
 test('pre-write baseline sample cannot prematurely complete a test', () => {
@@ -344,17 +352,18 @@ test('pre-write baseline sample cannot prematurely complete a test', () => {
 
 test('restore readback persists completed record before clearing session', () => {
   const { result } = started();
-  const restoring = transition(result.state, event('DISARM', NOW + 10), chargingContext(NOW + 10));
-  const readback = transition(restoring.state, event('MIN_SOC_OBSERVED', NOW + 11, {
-    value: 20, observedAtMs: NOW + 11,
-  }), chargingContext(NOW + 11));
+  const requested = transition(result.state, event('DISARM', NOW + 10), chargingContext(NOW + 10));
+  const restoring = confirmRestore(requested, NOW + 11);
+  const readback = transition(restoring.state, event('MIN_SOC_OBSERVED', NOW + 12, {
+    value: 20, observedAtMs: NOW + 12,
+  }), context(NOW + 12));
   assert.deepEqual(writes(readback), []);
   const completed = persist(readback);
   assert.equal(completed.record.status, 'completed');
-  assert.equal(completed.record.sequence, 2);
-  assert.equal(completed.slot, 'b');
+  assert.equal(completed.record.sequence, 3);
+  assert.equal(completed.slot, 'a');
   assert.equal(readback.state.mode, 'RESTORING');
-  const saved = save(readback.state, completed, NOW + 12, context(NOW + 12));
+  const saved = save(readback.state, completed, NOW + 13, context(NOW + 13));
   assert.equal(saved.state.mode, 'DISARMED');
   assert.equal(saved.state.session, null);
   assert.deepEqual(saved.actions, []);
@@ -362,8 +371,9 @@ test('restore readback persists completed record before clearing session', () =>
 
 test('restore has at most three five-second retries and retains recovery evidence', () => {
   const { result } = started();
-  let nowMs = NOW + 10;
-  let current = transition(result.state, event('DISARM', nowMs), chargingContext(nowMs));
+  let nowMs = NOW + 11;
+  const initial = transition(result.state, event('DISARM', NOW + 10), chargingContext(NOW + 10));
+  let current = confirmRestore(initial, nowMs);
   let writeCount = writes(current).length;
   for (let retry = 1; retry <= 3; retry++) {
     const early = transition(current.state, event('TICK', nowMs + 4_999), chargingContext(nowMs + 4_999));
@@ -385,19 +395,28 @@ test('restore has at most three five-second retries and retains recovery evidenc
 
 test('restore retry acknowledgement rechecks fresh external minimum soc', () => {
   const { result } = started();
-  const restoring = transition(result.state, event('DISARM', NOW + 10), chargingContext(NOW + 10));
-  const retry = transition(restoring.state, event('TICK', NOW + 5_010), chargingContext(NOW + 5_010));
-  const ctx = chargingContext(NOW + 5_011);
+  const requested = transition(result.state, event('DISARM', NOW + 10), chargingContext(NOW + 10));
+  const restoring = confirmRestore(requested, NOW + 11);
+  const retry = transition(restoring.state, event('TICK', NOW + 5_011), chargingContext(NOW + 5_011));
+  const ctx = chargingContext(NOW + 5_012);
   ctx.telemetry.minSoc.value = 37;
-  const conflict = save(retry.state, persist(retry), NOW + 5_011, ctx);
+  const conflict = save(retry.state, persist(retry), NOW + 5_012, ctx);
   assert.equal(conflict.state.mode, 'FAULT');
   assert.deepEqual(writes(conflict), []);
 });
 
 test('boot recovery may restore a valid pending baseline while live flag is false', () => {
-  const result = transition(createInitialState(), event('BOOT'), recoveryContext());
+  const ctx = recoveryContext();
+  const booted = transition(createInitialState(), event('BOOT'), ctx);
+  assert.deepEqual(booted.actions, []);
+  assert.equal(booted.state.mode, 'RESTORING');
+  const requested = transition(booted.state, event('TICK', NOW + 5_000), {
+    ...chargingContext(NOW + 5_000), config: ctx.config, journal: ctx.journal,
+  });
+  const result = confirmRestore(requested, NOW + 5_001, {
+    ...chargingContext(NOW + 5_001), config: ctx.config,
+  });
   assert.deepEqual(result.actions[0], { type: 'WRITE_MIN_SOC', value: 20, reason: 'restore_baseline' });
-  assert.equal(result.state.mode, 'RESTORING');
 });
 
 test('boot pending already at baseline completes without writing', () => {
@@ -542,9 +561,16 @@ test('expired current price interval cannot authorize a start', () => {
 test('boot restoration supports a zero baseline with invalid live configuration', () => {
   const ctx = recoveryContext(60, {
     config: validateConfig({}),
-    journal: { ready: false, latestRecord: pending({ baselineMinSoc: 0 }), latestSlot: 'a' },
+    journal: { ready: true, latestRecord: pending({ baselineMinSoc: 0 }), latestSlot: 'a' },
   });
-  const result = transition(createInitialState(), event('BOOT'), ctx);
+  const booted = transition(createInitialState(), event('BOOT'), ctx);
+  assert.deepEqual(booted.actions, []);
+  const requested = transition(booted.state, event('TICK', NOW + 5_000), {
+    ...chargingContext(NOW + 5_000), config: ctx.config, journal: ctx.journal,
+  });
+  const result = confirmRestore(requested, NOW + 5_001, {
+    ...chargingContext(NOW + 5_001), config: ctx.config,
+  });
   assert.deepEqual(writes(result), [{ type: 'WRITE_MIN_SOC', value: 0, reason: 'restore_baseline' }]);
 });
 
@@ -555,7 +581,7 @@ test('tightening configured session limits during a test restores immediately', 
     const { result } = started();
     const ctx = chargingContext(NOW + 10, { config: liveConfig(overrides) });
     const stopped = transition(result.state, event('TICK', NOW + 10), ctx);
-    assert.deepEqual(writes(stopped), [{ type: 'WRITE_MIN_SOC', value: 20, reason: 'restore_baseline' }]);
+    assert.deepEqual(writes(confirmRestore(stopped, NOW + 11)), [{ type: 'WRITE_MIN_SOC', value: 20, reason: 'restore_baseline' }]);
   }
 });
 
@@ -563,13 +589,206 @@ test('boot honors persisted restore attempt budget', () => {
   const ctx = recoveryContext(60, {
     journal: { ready: true, latestRecord: pending({ restoreAttempts: 3 }), latestSlot: 'a' },
   });
-  const retry = transition(createInitialState(), event('BOOT'), ctx);
+  const booted = transition(createInitialState(), event('BOOT'), ctx);
+  assert.deepEqual(booted.actions, []);
+  const retry = transition(booted.state, event('TICK', NOW + 5_000), {
+    ...chargingContext(NOW + 5_000), journal: ctx.journal,
+  });
   assert.deepEqual(writes(retry), []);
   assert.equal(persist(retry).record.restoreAttempts, 4);
-  const saved = save(retry.state, persist(retry), NOW + 1, ctx);
+  const saved = save(retry.state, persist(retry), NOW + 5_001, chargingContext(NOW + 5_001));
   assert.deepEqual(writes(saved), [{ type: 'WRITE_MIN_SOC', value: 20, reason: 'restore_baseline' }]);
   ctx.journal.latestRecord = pending({ restoreAttempts: 4 });
   const exhausted = transition(createInitialState(), event('BOOT'), ctx);
   assert.equal(exhausted.state.mode, 'FAULT');
   assert.deepEqual(exhausted.actions, []);
+});
+
+test('completion acknowledgement reopens durable recovery when target returns before acknowledgement', () => {
+  const { result } = started();
+  const baseline = transition(result.state, event('MIN_SOC_OBSERVED', NOW + 10, {
+    value: 20, observedAtMs: NOW + 10,
+  }), context(NOW + 10));
+  const completion = persist(baseline);
+  assert.equal(completion.record.status, 'completed');
+  const returned = transition(baseline.state, event('MIN_SOC_OBSERVED', NOW + 11, {
+    value: 60, observedAtMs: NOW + 11,
+  }), chargingContext(NOW + 11));
+  const acknowledged = save(returned.state, completion, NOW + 12, chargingContext(NOW + 12));
+  assert.equal(acknowledged.state.mode, 'RESTORING');
+  assert.equal(acknowledged.state.session.status, 'restore_pending');
+  assert.deepEqual(writes(acknowledged), []);
+  const reopened = persist(acknowledged);
+  assert.equal(reopened.record.status, 'restore_pending');
+  assert.equal(reopened.record.sequence, 3);
+  assert.equal(reopened.record.restoreAttempts, 0);
+  const pendingSaved = save(acknowledged.state, reopened, NOW + 13, chargingContext(NOW + 13));
+  assert.deepEqual(writes(pendingSaved), []);
+  const attempt = transition(pendingSaved.state, event('TICK', NOW + 5_012), chargingContext(NOW + 5_012));
+  assert.equal(persist(attempt).record.restoreAttempts, 1);
+  const restored = save(attempt.state, persist(attempt), NOW + 5_013, chargingContext(NOW + 5_013));
+  assert.deepEqual(writes(restored), [{ type: 'WRITE_MIN_SOC', value: 20, reason: 'restore_baseline' }]);
+});
+
+test('every baseline restore requires a confirmed incremented pending attempt', () => {
+  const { result } = started();
+  const requested = transition(result.state, event('DISARM', NOW + 10), chargingContext(NOW + 10));
+  assert.deepEqual(writes(requested), []);
+  assert.equal(persist(requested).record.status, 'restore_pending');
+  assert.equal(persist(requested).record.restoreAttempts, 1);
+  const confirmed = save(requested.state, persist(requested), NOW + 11, chargingContext(NOW + 11));
+  assert.deepEqual(writes(confirmed), [{ type: 'WRITE_MIN_SOC', value: 20, reason: 'restore_baseline' }]);
+});
+
+test('unavailable storage requires manual recovery without any baseline write', () => {
+  const ctx = recoveryContext(60, {
+    journal: { ready: false, latestRecord: pending(), latestSlot: 'a' },
+  });
+  const booted = transition(createInitialState(), event('BOOT'), ctx);
+  assert.equal(booted.state.mode, 'FAULT');
+  assert.equal(booted.state.session.status, 'restore_pending');
+  assert.deepEqual(booted.actions, []);
+  const later = transition(booted.state, event('TICK', NOW + 6_000), {
+    ...chargingContext(NOW + 6_000), journal: { ...ctx.journal, ready: true },
+  });
+  assert.equal(later.state.mode, 'FAULT');
+  assert.deepEqual(later.actions, []);
+});
+
+test('restore authorization count is bounded across repeated restarts', () => {
+  let durable = pending();
+  let slot = 'a';
+  let nowMs = NOW;
+  const issuedAt = [];
+  for (let attempt = 1; attempt <= 4; attempt++) {
+    const ctx = chargingContext(nowMs, {
+      config: liveConfig({ ALLOW_LIVE_WRITES: false }),
+      journal: { ready: true, latestRecord: durable, latestSlot: slot },
+    });
+    const booted = transition(createInitialState(), event('BOOT', nowMs), ctx);
+    assert.deepEqual(booted.actions, []);
+    const early = transition(booted.state, event('TICK', nowMs + 4_999), {
+      ...chargingContext(nowMs + 4_999), journal: ctx.journal,
+    });
+    assert.deepEqual(early.actions, []);
+    const requested = transition(early.state, event('TICK', nowMs + 5_000), {
+      ...chargingContext(nowMs + 5_000), journal: ctx.journal,
+    });
+    assert.deepEqual(writes(requested), []);
+    const action = persist(requested);
+    assert.equal(action.record.restoreAttempts, attempt);
+    const confirmed = save(requested.state, action, nowMs + 5_001, chargingContext(nowMs + 5_001));
+    assert.equal(writes(confirmed).length, 1);
+    issuedAt.push(nowMs + 5_001);
+    durable = action.record;
+    slot = action.slot;
+    nowMs += 5_003; // Restart just two milliseconds after the last baseline write.
+  }
+  const exhausted = transition(createInitialState(), event('BOOT', nowMs), chargingContext(nowMs, {
+    journal: { ready: true, latestRecord: durable, latestSlot: slot },
+  }));
+  assert.equal(exhausted.state.mode, 'FAULT');
+  assert.deepEqual(exhausted.actions, []);
+  assert.deepEqual(issuedAt, [NOW + 5_001, NOW + 10_004, NOW + 15_007, NOW + 20_010]);
+});
+
+test('two-millisecond restart cannot bypass the five-second restore interval', () => {
+  // The durable first attempt was confirmed and written at NOW; restart at NOW+2.
+  const journal = { ready: true, latestRecord: pending({ restoreAttempts: 1 }), latestSlot: 'a' };
+  const booted = transition(createInitialState(), event('BOOT', NOW + 2), chargingContext(NOW + 2, { journal }));
+  assert.deepEqual(booted.actions, []);
+  const tooSoon = transition(booted.state, event('TICK', NOW + 5_001), chargingContext(NOW + 5_001, { journal }));
+  assert.deepEqual(tooSoon.actions, []);
+  const retry = transition(tooSoon.state, event('TICK', NOW + 5_002), chargingContext(NOW + 5_002, { journal }));
+  assert.deepEqual(writes(retry), []);
+  assert.equal(persist(retry).record.restoreAttempts, 2);
+  const confirmed = save(retry.state, persist(retry), NOW + 5_003, chargingContext(NOW + 5_003));
+  assert.equal(writes(confirmed).length, 1);
+});
+
+test('completion acknowledgement requires baseline readback to remain fresh', () => {
+  const { result } = started();
+  const readback = transition(result.state, event('MIN_SOC_OBSERVED', NOW + 10, {
+    value: 20, observedAtMs: NOW + 10,
+  }), context(NOW + 10));
+  const ctx = context(NOW + 60_011);
+  ctx.telemetry.minSoc = sample(20, NOW + 10);
+  const acknowledged = save(readback.state, persist(readback), NOW + 60_011, ctx);
+  assert.equal(acknowledged.state.mode, 'RESTORING');
+  assert.equal(acknowledged.state.session.status, 'restore_pending');
+  assert.equal(persist(acknowledged).record.status, 'restore_pending');
+  assert.deepEqual(writes(acknowledged), []);
+});
+
+test('crash after attempt persistence conservatively consumes that authorization', () => {
+  const { result } = started();
+  const requested = transition(result.state, event('DISARM', NOW + 10), chargingContext(NOW + 10));
+  const durable = persist(requested);
+  assert.equal(durable.record.restoreAttempts, 1);
+  assert.deepEqual(writes(requested), []);
+  // The record reached disk, but the process crashed before receiving JOURNAL_SAVED.
+  const journal = { ready: true, latestRecord: durable.record, latestSlot: durable.slot };
+  const booted = transition(createInitialState(), event('BOOT', NOW + 11), chargingContext(NOW + 11, { journal }));
+  assert.deepEqual(booted.actions, []);
+  const nextAttempt = transition(booted.state, event('TICK', NOW + 5_011), chargingContext(NOW + 5_011, { journal }));
+  assert.equal(persist(nextAttempt).record.restoreAttempts, 2);
+  assert.deepEqual(writes(nextAttempt), []);
+  const confirmed = confirmRestore(nextAttempt, NOW + 5_012);
+  assert.equal(writes(confirmed).length, 1);
+});
+
+test('storage loss before or after restore authorization never permits a baseline write', () => {
+  const { result } = started();
+  const ctx = chargingContext(NOW + 10, {
+    journal: { ready: false, latestRecord: pending(), latestSlot: 'a' },
+  });
+  const unavailable = transition(result.state, event('DISARM', NOW + 10), ctx);
+  assert.equal(unavailable.state.mode, 'FAULT');
+  assert.equal(unavailable.state.session.status, 'restore_pending');
+  assert.deepEqual(unavailable.actions, []);
+
+  const requested = transition(result.state, event('DISARM', NOW + 10), chargingContext(NOW + 10));
+  const action = persist(requested);
+  const acknowledged = transition(requested.state, event('JOURNAL_SAVED', NOW + 11, {
+    record: action.record, slot: action.slot,
+  }), chargingContext(NOW + 11, {
+    journal: { ready: false, latestRecord: action.record, latestSlot: action.slot },
+  }));
+  assert.equal(acknowledged.state.mode, 'FAULT');
+  assert.equal(acknowledged.state.session.restoreAttempts, 1);
+  assert.deepEqual(acknowledged.actions, []);
+});
+
+test('completion race after a baseline write retains its durable attempt budget', () => {
+  const { result } = started();
+  const firstAttempt = transition(result.state, event('DISARM', NOW + 10), chargingContext(NOW + 10));
+  const firstWrite = confirmRestore(firstAttempt, NOW + 11);
+  assert.equal(writes(firstWrite)[0].value, 20);
+  const baseline = transition(firstWrite.state, event('MIN_SOC_OBSERVED', NOW + 12, {
+    value: 20, observedAtMs: NOW + 12,
+  }), context(NOW + 12));
+  const completion = persist(baseline);
+  assert.equal(completion.record.sequence, 3);
+  const targetReturned = transition(baseline.state, event('MIN_SOC_OBSERVED', NOW + 13, {
+    value: 60, observedAtMs: NOW + 13,
+  }), chargingContext(NOW + 13));
+  const completionSaved = save(targetReturned.state, completion, NOW + 14, chargingContext(NOW + 14));
+  assert.equal(completionSaved.state.mode, 'RESTORING');
+  assert.equal(completionSaved.state.session.restoreAttempts, 1);
+  const reopened = persist(completionSaved);
+  assert.equal(reopened.record.status, 'restore_pending');
+  assert.equal(reopened.record.sequence, 4);
+  assert.deepEqual(writes(completionSaved), []);
+  const pendingSaved = save(completionSaved.state, reopened, NOW + 15, chargingContext(NOW + 15));
+  const requested = transition(pendingSaved.state, event('TICK', NOW + 5_014), chargingContext(NOW + 5_014));
+  assert.equal(persist(requested).record.restoreAttempts, 2);
+  const secondWrite = confirmRestore(requested, NOW + 5_015);
+  assert.equal(writes(secondWrite)[0].value, 20);
+  const restored = transition(secondWrite.state, event('MIN_SOC_OBSERVED', NOW + 5_016, {
+    value: 20, observedAtMs: NOW + 5_016,
+  }), context(NOW + 5_016));
+  const final = save(restored.state, persist(restored), NOW + 5_017, context(NOW + 5_017));
+  assert.equal(final.state.mode, 'DISARMED');
+  assert.equal(final.state.session, null);
+  assert.equal(final.state.latestRecord.restoreAttempts, 2);
 });

@@ -56,7 +56,7 @@ export function createInitialState() {
     session: null, startSoc: null, latestRecord: null, latestSlot: null, pendingPersistence: null,
     abortReason: null, testWriteIssued: false, testWriteAtMs: null,
     restoreAttempts: 0, lastRestoreWriteAtMs: null, restoreWriteAtMs: null,
-    restoreWritePending: false,
+    restoreWritePending: false, recoveryNotBeforeMs: null,
   };
 }
 
@@ -187,11 +187,7 @@ export function transition(state, event, context) {
     }
     requestPersistence(createCompletedRecord(next.session, next.session.sequence + 1), 'complete');
   };
-  const issueRestore = persistedAttempt => {
-    if (!persistedAttempt) {
-      next.restoreAttempts += 1;
-      next.session = createPendingRecord({ ...next.session, restoreAttempts: next.restoreAttempts });
-    }
+  const issueRestore = () => {
     next.restoreWritePending = false;
     next.lastRestoreWriteAtMs = next.lastNowMs;
     next.restoreWriteAtMs = nowMs;
@@ -202,6 +198,10 @@ export function transition(state, event, context) {
     next.reason = reason;
     if (conflict()) {
       fault('EXTERNAL_MIN_SOC_CONFLICT');
+      return;
+    }
+    if (!journal.valid || !journal.ready) {
+      fault('MANUAL_RECOVERY_JOURNAL_UNAVAILABLE');
       return;
     }
     if (baselineObserved()) {
@@ -218,33 +218,38 @@ export function transition(state, event, context) {
       return;
     }
     if (minSoc.value !== next.session.targetSoc) return; // Await a new baseline readback.
-    if (next.restoreWritePending) {
-      issueRestore(true);
+    if (clockFault) {
+      next.reason = 'CLOCK_INVALID';
       return;
     }
-    if (next.restoreAttempts === 0) {
-      issueRestore(false);
+    if (!next.restoreWritePending && next.restoreAttempts >= MAX_RESTORE_WRITES &&
+        next.lastRestoreWriteAtMs === null) {
+      fault('RESTORE_RETRIES_EXHAUSTED');
+      return;
+    }
+    if (next.recoveryNotBeforeMs !== null && nowMs < next.recoveryNotBeforeMs) {
+      next.reason = 'RECOVERY_RETRY_WAIT';
       return;
     }
     if (next.lastRestoreWriteAtMs !== null &&
         next.lastNowMs - next.lastRestoreWriteAtMs < RESTORE_RETRY_MS) return;
-    if (next.restoreAttempts >= MAX_RESTORE_WRITES) {
-      fault('RESTORE_RETRIES_EXHAUSTED');
+    if (next.restoreWritePending) {
+      issueRestore();
       return;
     }
-    if (!journal.valid || !journal.ready) {
-      next.reason = 'JOURNAL_UNAVAILABLE';
+    if (next.restoreAttempts >= MAX_RESTORE_WRITES) {
+      fault('RESTORE_RETRIES_EXHAUSTED');
       return;
     }
     if (!Number.isSafeInteger(next.session.sequence + 1)) {
       fault('JOURNAL_SEQUENCE_EXHAUSTED');
       return;
     }
-    // Retry authorization survives restart; confirm the incremented pending record first.
+    // Every baseline-write authorization survives restart, including the initial attempt.
     const record = createPendingRecord({ ...next.session,
       sequence: next.session.sequence + 1, restoreAttempts: next.restoreAttempts + 1,
     });
-    requestPersistence(record, 'retry');
+    requestPersistence(record, 'restore');
   };
 
   // A conflict or exhausted recovery remains latched for this controller instance.
@@ -267,6 +272,11 @@ export function transition(state, event, context) {
       }
       next.restoreAttempts = journal.record.restoreAttempts;
       next.testWriteIssued = true; // After restart, a saved pending record may already have written.
+      next.recoveryNotBeforeMs = nowMs + RESTORE_RETRY_MS;
+      if (!timestamp(next.recoveryNotBeforeMs)) {
+        fault('CLOCK_INVALID');
+        return finish();
+      }
       restore('BOOT_RECOVERY');
     } else {
       disarm('NOT_ARMED');
@@ -295,21 +305,48 @@ export function transition(state, event, context) {
       next.latestSlot = saved.slot;
       next.pendingPersistence = null;
       if (pending.kind === 'complete') {
+        // The completion file is already durable. Reopen recovery at a higher sequence
+        // if its baseline observation became stale or changed while persistence ran.
+        if (clockFault || !baselineObserved()) {
+          next.mode = 'RESTORING';
+          next.reason = 'COMPLETION_BASELINE_UNCONFIRMED';
+          if (!journal.valid || !journal.ready) {
+            fault('MANUAL_RECOVERY_JOURNAL_UNAVAILABLE');
+            return finish();
+          }
+          if (!Number.isSafeInteger(saved.record.sequence + 1)) {
+            fault('JOURNAL_SEQUENCE_EXHAUSTED');
+            return finish();
+          }
+          next.session = createPendingRecord({ ...next.session, sequence: saved.record.sequence + 1 });
+          next.recoveryNotBeforeMs = next.lastNowMs + RESTORE_RETRY_MS;
+          if (!timestamp(next.recoveryNotBeforeMs)) {
+            fault('CLOCK_INVALID');
+            return finish();
+          }
+          requestPersistence(next.session, 'reopen');
+          return finish();
+        }
         next.session = null;
         next.startSoc = null;
         next.testWriteIssued = false;
         next.testWriteAtMs = null;
         next.restoreWriteAtMs = null;
         next.restoreWritePending = false;
+        next.recoveryNotBeforeMs = null;
         next.abortReason = null;
         disarm('SESSION_COMPLETED');
         return finish();
       }
       next.session = saved.record;
       next.restoreAttempts = saved.record.restoreAttempts;
-      if (pending.kind === 'retry') {
+      if (pending.kind === 'restore') {
         next.restoreWritePending = true;
         restore('RESTORE_RETRY');
+        return finish();
+      }
+      if (pending.kind === 'reopen') {
+        restore('COMPLETION_BASELINE_UNCONFIRMED');
         return finish();
       }
       const block = next.abortReason || preflight(true) ||
@@ -394,6 +431,7 @@ export function transition(state, event, context) {
       next.restoreAttempts = 0;
       next.lastRestoreWriteAtMs = null;
       next.restoreWriteAtMs = null;
+      next.recoveryNotBeforeMs = null;
       requestPersistence(next.session, 'start');
     } else {
       next.reason = 'WAITING_FOR_CHEAP_PRICE';
