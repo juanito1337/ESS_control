@@ -222,12 +222,15 @@ const rt = flow.get('cerbo');
 const action = msg.action;
 const state = rt?.state;
 const session = state?.session;
-const record = rt?.journal?.latestRecord;
-if (!rt || !session || !record || msg.ticket !== rt.action?.ticket || msg.ticket === rt.usedTicket ||
+// Revalidate durable evidence independently, even when mutated session/context copies agree.
+const journal = journalView(rt?.journal);
+const record = journal.record;
+if (!rt || !journal.valid || !journal.ready || !session || !record ||
+    msg.ticket !== rt.action?.ticket || msg.ticket === rt.usedTicket ||
     JSON.stringify(action) !== JSON.stringify(rt.action.action) || action?.type !== 'WRITE_MIN_SOC' ||
     !['test_target', 'restore_baseline'].includes(action.reason) ||
     !Number.isInteger(action.value) || action.value < 0 || action.value > 100 ||
-    !rt.journal.ready || record.status !== 'restore_pending' || state.pendingPersistence ||
+    record.status !== 'restore_pending' || state.pendingPersistence ||
     JSON.stringify(record) !== JSON.stringify(session)) return null;
 // Consume even a denied authorization. A queued/replayed message must never write later.
 rt.usedTicket = msg.ticket;
@@ -266,7 +269,17 @@ if (msg.status && msg.status.fill !== 'red' &&
 const source = msg.error?.source?.id || msg.status?.source?.id;
 // These readers also emit error messages, handled once by their dedicated adapters.
 if (msg.error && ['journal-reader', 'journal-readback'].includes(source)) return null;
-if (source === 'tibber-http') { rt.pricePayload = null; rt.fetchedAtMs = null; }
+if (source === 'tibber-http') {
+  const pending = rt.httpPending;
+  // HTTP status notifications have no reliable request identity. Only the current
+  // request's catch error may invalidate its prices or reach the controller.
+  if (!msg.error || !pending || msg.requestId !== pending.id ||
+      pending.token !== rt.config.config.tibberToken ||
+      pending.homeId !== rt.config.config.tibberHomeId) return null;
+  rt.httpPending = null;
+  rt.pricePayload = null;
+  rt.fetchedAtMs = null;
+}
 if (source === 'soc-input') rt.telemetry.soc = null;
 if (source === 'min-soc-input') rt.telemetry.minSoc = null;
 if (source === 'journal-writer') { rt.journal.ready = false; rt.io = null; }

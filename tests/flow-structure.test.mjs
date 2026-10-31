@@ -305,8 +305,10 @@ test('unreadable or invalid startup journals fail closed without overwriting eit
 
 test('catch and failing status events are sanitized and feed IO_ERROR', () => {
   const h = ready();
+  const request = h.run('tibber-request', {})[0];
   for (const msg of [
-    { error: { message: 'test-local-secret', source: { id: 'tibber-http' } }, headers: { Authorization: 'secret' } },
+    { requestId: request.requestId,
+      error: { message: 'test-local-secret', source: { id: 'tibber-http' } }, headers: { Authorization: 'secret' } },
     { status: { fill: 'red', text: 'test-local-secret', source: { id: 'ess-output' } } },
   ]) {
     const output = h.run('io-error', msg);
@@ -447,4 +449,67 @@ test('the default startup graph verifies its probe and never reaches HTTP or har
   assert.equal(h.runtime.state.mode, 'DISARMED');
   assert.ok(debug.length > 0);
   assert.ok(debug.every(message => !Object.hasOwn(message, 'headers')));
+});
+
+for (const [name, mutate] of [
+  ['unsupported schema version', record => ({ ...record, schemaVersion: 2 })],
+  ['missing sequence', record => { const copy = { ...record }; delete copy.sequence; return copy; }],
+  ['noninteger attempt count', record => ({ ...record, restoreAttempts: '1' })],
+]) {
+  test(`final guard rejects a matching malformed journal and session with a valid restore ticket: ${name}`, () => {
+    const { h, action } = started();
+    assert.deepEqual(h.run('write-guard', action), { payload: 60 });
+    h.time(NOW + 3);
+    h.run('controller', { event: { type: 'MIN_SOC_OBSERVED', value: 60 } });
+    const restore = h.run('controller', { event: { type: 'DISARM' } });
+    const write = prepareWrite(h, actions(restore)[0]);
+    const saved = save(h, write, NOW + 4);
+    const restoreTicket = h.run('action-router', actions(saved)[0])[1];
+    assert.equal(restoreTicket.action.reason, 'restore_baseline');
+    h.runtime.journal.latestRecord = mutate(h.runtime.journal.latestRecord);
+    h.runtime.state.session = mutate(h.runtime.state.session);
+    assert.deepEqual(plain(h.runtime.journal.latestRecord), plain(h.runtime.state.session));
+    assert.equal(h.run('write-guard', restoreTicket), null);
+  });
+}
+
+test('stale HTTP catch errors cannot clear newer prices or consume a newer pending request', () => {
+  const h = ready();
+  const oldRequest = h.run('tibber-request', {})[0];
+  h.run('local-config', {}, 'initialize');
+  h.run('local-config', { topic: 'TICK' });
+  h.runtime.config = live();
+  const currentRequest = h.run('tibber-request', {})[0];
+  h.runtime.pricePayload = prices();
+  h.runtime.fetchedAtMs = NOW;
+  const output = h.run('io-error', { ...oldRequest,
+    error: { source: { id: 'tibber-http' }, message: 'old timeout test-local-secret' } });
+  assert.deepEqual(plain(h.runtime.pricePayload), prices());
+  assert.equal(h.runtime.fetchedAtMs, NOW);
+  assert.equal(h.runtime.httpPending.id, currentRequest.requestId);
+  assert.equal(output, null);
+});
+
+test('uncorrelatable HTTP status notifications cannot mutate current prices or controller inputs', () => {
+  const h = ready();
+  const request = h.run('tibber-request', {})[0];
+  const output = h.run('io-error', {
+    status: { fill: 'red', text: 'timeout test-local-secret', source: { id: 'tibber-http' } },
+  });
+  assert.deepEqual(plain(h.runtime.pricePayload), prices());
+  assert.equal(h.runtime.fetchedAtMs, NOW);
+  assert.equal(h.runtime.httpPending.id, request.requestId);
+  assert.equal(output, null);
+});
+
+test('current HTTP catch errors clear prices once and emit a sanitized IO_ERROR', () => {
+  const h = ready();
+  const request = h.run('tibber-request', {})[0];
+  const failed = { ...request,
+    error: { source: { id: 'tibber-http' }, message: 'current timeout test-local-secret' } };
+  assert.deepEqual(h.run('io-error', failed), { event: { type: 'IO_ERROR' } });
+  assert.equal(h.runtime.pricePayload, null);
+  assert.equal(h.runtime.fetchedAtMs, null);
+  assert.equal(h.runtime.httpPending, null);
+  assert.equal(h.run('io-error', failed), null);
 });
