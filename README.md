@@ -23,3 +23,24 @@ und Stunden-/Viertelstundenpreise müssen vor dem Einsatz geprüft und angepasst
 
 JSON-Struktur und eindeutige Node-IDs wurden geprüft. Kein Anlagentest durchgeführt.
 Zugangsdaten niemals in Git speichern; vor Konfiguration und Prüfung nicht aktiv einsetzen.
+
+## Eigenständiger Cerbo-GX-Testflow
+
+Für einen beaufsichtigten Test auf dem Cerbo GX mit Venus OS Large gibt es
+die separate Importdatei [flows-cerbo-test.json](flows-cerbo-test.json) und die
+deutsche Schrittfolge [CERBO_TEST.md](CERBO_TEST.md). Der ursprüngliche
+`flows.json` bleibt unverändert.
+
+Der Testflow startet mit `ALLOW_LIVE_WRITES=false`. Ein neuer Live-Test
+benötigt lokale Konfiguration, Live-Freigabe und anschließend den manuellen
+Inject `LIVE-TEST ARM (manual)`. Er darf ausschließlich den Mindest-SoC
+vorübergehend anheben: höchstens fünf zusätzliche Batterie-SoC-Prozentpunkte
+und höchstens 15 Minuten. Eine gültige offene Journal-Session kann auch bei
+deaktivierter Live-Freigabe die gespeicherte Baseline wiederherstellen.
+Backups, alle drei lokalen Victron-Services und den manuellen Rückweg vorab
+anhand der Anleitung prüfen.
+
+Die Softwaretests ersetzen keinen Hardwaretest: Auch für diesen neuen Flow
+wurde kein Anlagentest durchgeführt. Tatsächliches Netzladen wird nicht
+garantiert. Tibber-Zugangsdaten nur lokal eintragen und niemals öffentlich
+exportieren oder committen.
