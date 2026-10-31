@@ -151,6 +151,19 @@ test('redacts escaped Authorization values in serialized diagnostics', () => {
     .includes('tail-secret'), false);
 });
 
+test('redacts Authorization JSON text inside object diagnostic messages', () => {
+  const result = redactSecrets({ message: '{"Authorization":"Bearer private-header-value"}' }, []);
+  assert.equal(result.includes('private-header-value'), false);
+  assert.ok(result.includes('[REDACTED]'));
+});
+
+test('redacts Authorization JSON text inside serialized object diagnostic messages', () => {
+  const diagnostic = JSON.stringify({ message: '{"Authorization":"Bearer private-header-value"}' });
+  const result = redactSecrets(diagnostic, []);
+  assert.equal(result.includes('private-header-value'), false);
+  assert.ok(result.includes('[REDACTED]'));
+});
+
 test('redacts secret object keys in serialized diagnostics', () => {
   assert.equal(redactSecrets({ 'quoted"secret': 1 }, ['quoted"secret']),
     '{"[REDACTED]":1}');

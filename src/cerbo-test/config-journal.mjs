@@ -75,6 +75,11 @@ export function redactSecrets(value, secrets = []) {
     for (const secret of orderedSecrets) text = text.split(secret).join('[REDACTED]');
     return text;
   };
+  const redactText = text => redactLiteral(text)
+    // Escaped header delimiters have unknown nesting depth; discard the rest of that diagnostic line.
+    .replace(/(\bauthorization\\+["']\s*[:=]\s*)[^\r\n]*/gi, '$1[REDACTED]')
+    .replace(/(\bauthorization["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|[^\r\n,}]+)/gi,
+      '$1[REDACTED]');
   let result;
   try {
     if (typeof value === 'string') {
@@ -83,7 +88,7 @@ export function redactSecrets(value, secrets = []) {
       const seen = new WeakSet();
       result = JSON.stringify(value, (key, entry) => {
         if (key.toLowerCase() === 'authorization') return '[REDACTED]';
-        if (typeof entry === 'string') return redactLiteral(entry);
+        if (typeof entry === 'string') return redactText(entry);
         if (typeof entry === 'bigint') return redactLiteral(String(entry));
         if (entry instanceof Error) return { name: entry.name, message: entry.message };
         if (entry && typeof entry === 'object') {
@@ -96,8 +101,7 @@ export function redactSecrets(value, secrets = []) {
   } catch {
     return '[Unserializable]';
   }
-  return redactLiteral(result).replace(/(\bauthorization["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|[^\r\n,}]+)/gi,
-    '$1[REDACTED]');
+  return redactText(result);
 }
 
 const journalFields = ['schemaVersion', 'sequence', 'status', 'sessionId', 'baselineMinSoc',
