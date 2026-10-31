@@ -3,7 +3,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   tibberToken: '', tibberHomeId: '', allowLiveWrites: false, maxPriceEurPerKwh: null,
   testTargetSoc: 60, maxSocIncrease: 5, liveTestMinutes: 15, cheapWindowMinutes: 60,
   lookaheadHours: 12, maxSocAgeSeconds: 60, maxPriceAgeSeconds: 600,
-  stateFilePrefix: '/data/ess-cerbo-test-state',
+  stateFilePrefix: '/data/home/nodered/.node-red/ess-cerbo-test-state',
 });
 
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);

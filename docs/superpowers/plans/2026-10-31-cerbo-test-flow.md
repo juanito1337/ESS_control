@@ -58,7 +58,7 @@
 - Create: `tests/config-journal.test.mjs`
 
 **Interfaces:**
-- Produces: `DEFAULT_CONFIG: Readonly<NormalizedConfig>` mit leeren Secrets, `allowLiveWrites:false`, `maxPriceEurPerKwh:null`, Ziel `60`, Max-SoC-Anstieg `5`, Testdauer `15`, günstiges Fenster `60`, Horizont `12`, SoC-Alter `60`, Preisalter `600`, Journalpräfix `/data/ess-cerbo-test-state`.
+- Produces: `DEFAULT_CONFIG: Readonly<NormalizedConfig>` mit leeren Secrets, `allowLiveWrites:false`, `maxPriceEurPerKwh:null`, Ziel `60`, Max-SoC-Anstieg `5`, Testdauer `15`, günstiges Fenster `60`, Horizont `12`, SoC-Alter `60`, Preisalter `600`, Journalpräfix `/data/home/nodered/.node-red/ess-cerbo-test-state`.
 - Produces: `validateConfig(raw: object) -> { config: NormalizedConfig, errors: string[], liveReady: boolean }`.
 - Produces: `redactSecrets(value: unknown, secrets: string[]) -> string`.
 - Produces: `createPendingRecord(input) -> JournalRecord` und `createCompletedRecord(previous, sequence) -> JournalRecord`.

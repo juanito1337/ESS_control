@@ -25,7 +25,7 @@ const local = {
   LOOKAHEAD_HOURS: 12,
   MAX_SOC_AGE_SECONDS: 60,
   MAX_PRICE_AGE_SECONDS: 600,
-  STATE_FILE_PREFIX: '/data/ess-cerbo-test-state',
+  STATE_FILE_PREFIX: '/data/home/nodered/.node-red/ess-cerbo-test-state',
 };
 `;
 

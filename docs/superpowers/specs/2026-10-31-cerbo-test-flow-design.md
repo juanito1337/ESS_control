@@ -128,7 +128,7 @@ Test werden im Cerbo-Editor lokal gesetzt:
 - `LOOKAHEAD_HOURS`: Default `12`.
 - `MAX_SOC_AGE_SECONDS`: Default `60`.
 - `MAX_PRICE_AGE_SECONDS`: Default `600`.
-- `STATE_FILE_PREFIX`: Default `/data/ess-cerbo-test-state`; daraus entstehen
+- `STATE_FILE_PREFIX`: Default `/data/home/nodered/.node-red/ess-cerbo-test-state`; daraus entstehen
   die beiden Journaldateien `-a.json` und `-b.json`.
 
 Numerische Werte müssen endlich und innerhalb der dokumentierten Grenzen sein.

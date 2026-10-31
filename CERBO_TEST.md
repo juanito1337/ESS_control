@@ -47,7 +47,8 @@ Anlagenbedingungen.
    Ändern dieses Mindest-SoC schon jetzt finden; die genaue Menüführung hängt
    von der installierten Oberfläche ab.
 4. Bereits vorhandene Journaldateien
-   `/data/ess-cerbo-test-state-a.json` und `-b.json` privat mit sichern.
+   `/data/home/nodered/.node-red/ess-cerbo-test-state-a.json` und `-b.json`
+   privat mit sichern.
    Nicht löschen oder bearbeiten, um eine Sperre zu umgehen. Bei einer
    früheren offenen Session zuerst deren Wiederherstellung klären.
 
@@ -65,7 +66,10 @@ ins Repository noch in öffentliche Fehlerberichte.
    `flows.json` aktivieren.
 3. Den Function-Node `LOCAL CONFIG — edit secrets only here` öffnen. Oben im
    Objekt `local` bleibt `ALLOW_LIVE_WRITES: false`
-   (`ALLOW_LIVE_WRITES=false`). Noch keinen ARM-Inject betätigen.
+   (`ALLOW_LIVE_WRITES=false`). Der Standard `STATE_FILE_PREFIX` bleibt unter
+   `/data/home/nodered/.node-red/`; die Wurzel `/data/` ist für den
+   unprivilegierten Node-RED-Benutzer auf aktuellem Venus OS nicht der passende
+   Schreibort. Noch keinen ARM-Inject betätigen.
 4. **Alle drei** folgenden Victron-Nodes öffnen und den passenden lokalen
    Service auswählen. Die Service-Felder sind absichtlich leer:
 

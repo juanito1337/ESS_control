@@ -50,7 +50,7 @@ function ready() {
   Object.assign(h.runtime, { config: live(), booted: true, started: true,
     journal: emptyJournal(), telemetry: { soc: { value: 55, observedAtMs: NOW },
       minSoc: { value: 20, observedAtMs: NOW } }, pricePayload: prices(), fetchedAtMs: NOW,
-    prefix: '/data/ess-cerbo-test-state' });
+    prefix: '/data/home/nodered/.node-red/ess-cerbo-test-state' });
   h.run('controller', { event: { type: 'BOOT' } });
   return h;
 }
@@ -132,6 +132,19 @@ test('repository defaults cannot authorize a live write or a Tibber request', ()
   assert.deepEqual(actions(h.run('controller', { event: { type: 'ARM' } })), []);
   assert.equal(h.run('tibber-request', {})?.[0], null);
   assert.equal(h.run('write-guard', { action: { type: 'WRITE_MIN_SOC', value: 60, reason: 'test_target' } }), null);
+});
+
+test('default startup journal stays inside the Venus Node-RED writable user directory', () => {
+  const h = configured();
+  const requests = h.run('journal-start', {})[0];
+  assert.deepEqual(requests.map(request => request.filename), [
+    '/data/home/nodered/.node-red/ess-cerbo-test-state-a.json',
+    '/data/home/nodered/.node-red/ess-cerbo-test-state-b.json',
+  ]);
+  assert.equal(h.run('journal-collect', { ...requests[0], error: { code: 'ENOENT' } }), null);
+  const probe = h.run('journal-collect', { ...requests[1], error: { code: 'ENOENT' } });
+  assert.equal(probe[0].filename,
+    '/data/home/nodered/.node-red/ess-cerbo-test-state-probe.json');
 });
 
 test('embedded Function code compiles and serializer is deterministic valid JSON', () => {
@@ -220,7 +233,7 @@ test('controller waits for exact journal readback before generating a hardware a
   const h = ready();
   const action = armAndPrepare(h);
   const write = prepareWrite(h, action);
-  assert.equal(write.filename, '/data/ess-cerbo-test-state-a.json');
+  assert.equal(write.filename, '/data/home/nodered/.node-red/ess-cerbo-test-state-a.json');
   assert.equal(JSON.parse(write.payload).status, 'restore_pending');
   assert.equal(JSON.parse(write.payload).baselineMinSoc, 20);
   assert.equal(JSON.parse(write.payload).restoreAttempts, 0);
@@ -257,7 +270,7 @@ test('latest minimum-SoC telemetry is retained for durable restore authorization
   assert.equal(actions(output)[0].action.type, 'PERSIST_RECORD');
   assert.equal(actions(output)[0].action.record.restoreAttempts, 1);
   const write = prepareWrite(h, actions(output)[0]);
-  assert.equal(write.filename, '/data/ess-cerbo-test-state-b.json');
+  assert.equal(write.filename, '/data/home/nodered/.node-red/ess-cerbo-test-state-b.json');
   const restored = save(h, write, NOW + 4);
   assert.deepEqual(actions(restored)[0].action, { type: 'WRITE_MIN_SOC', value: 20, reason: 'restore_baseline' });
   assert.deepEqual(h.run('write-guard', h.run('action-router', actions(restored)[0])[1]), { payload: 20 });
@@ -277,7 +290,10 @@ test('startup only treats two explicit missing slots as empty after a verified s
   const h = configured();
   const requests = h.run('journal-start', {})[0];
   assert.equal(requests.length, 2);
-  assert.deepEqual(requests.map(r => r.filename), ['/data/ess-cerbo-test-state-a.json', '/data/ess-cerbo-test-state-b.json']);
+  assert.deepEqual(requests.map(r => r.filename), [
+    '/data/home/nodered/.node-red/ess-cerbo-test-state-a.json',
+    '/data/home/nodered/.node-red/ess-cerbo-test-state-b.json',
+  ]);
   assert.equal(h.run('journal-collect', { ...requests[0], error: { code: 'ENOENT' } }), null);
   const probe = h.run('journal-collect', { ...requests[1], error: { code: 'ENOENT' } });
   assert.ok(probe[0]);
@@ -356,7 +372,7 @@ test('startup retains the valid pending slot and restores passively only after p
   const result = h.run('controller', { event: { type: 'TICK' } });
   assert.equal(actions(result)[0].action.record.restoreAttempts, 1);
   const write = prepareWrite(h, actions(result)[0]);
-  assert.equal(write.filename, '/data/ess-cerbo-test-state-b.json');
+  assert.equal(write.filename, '/data/home/nodered/.node-red/ess-cerbo-test-state-b.json');
   const saved = save(h, write, NOW + 5001);
   assert.equal(actions(saved)[0].action.reason, 'restore_baseline');
   assert.deepEqual(h.run('write-guard', h.run('action-router', actions(saved)[0])[1]), { payload: 20 });
@@ -364,7 +380,8 @@ test('startup retains the valid pending slot and restores passively only after p
   const confirmed = h.run('controller', { event: { type: 'MIN_SOC_OBSERVED', value: 20 } });
   assert.equal(actions(confirmed)[0].action.record.status, 'completed');
   const completeWrite = prepareWrite(h, actions(confirmed)[0]);
-  assert.equal(completeWrite.filename, '/data/ess-cerbo-test-state-a.json');
+  assert.equal(completeWrite.filename,
+    '/data/home/nodered/.node-red/ess-cerbo-test-state-a.json');
   save(h, completeWrite, NOW + 5003);
   assert.equal(h.runtime.state.mode, 'DISARMED');
   assert.equal(h.runtime.state.session, null);
@@ -444,7 +461,8 @@ test('the default startup graph verifies its probe and never reaches HTTP or har
     });
   }
   assert.deepEqual(external, []);
-  assert.deepEqual([...files.keys()], ['/data/ess-cerbo-test-state-probe.json']);
+  assert.deepEqual([...files.keys()],
+    ['/data/home/nodered/.node-red/ess-cerbo-test-state-probe.json']);
   assert.equal(h.runtime.journal.ready, true);
   assert.equal(h.runtime.state.mode, 'DISARMED');
   assert.ok(debug.length > 0);
