@@ -1,0 +1,389 @@
+import { readFileSync, writeFileSync } from 'node:fs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { runtimePublishPolicy } from '../src/ess-shadow/mqtt-payload.mjs';
+
+const root = new URL('../', import.meta.url);
+const tab = 'ess-shadow-tab';
+const inputs = [
+  ['soc', 'system', '/Dc/Battery/Soc'],
+  ['minSoc', 'ess', '/Settings/CGwacs/BatteryLife/MinimumSocLimit'],
+  ['evStatus', 'evcharger', '/Status'], ['evMode', 'evcharger', '/Mode'],
+  ['evSetCurrent', 'evcharger', '/SetCurrent'], ['evMaxCurrent', 'evcharger', '/MaxCurrent'],
+  ['evCurrent', 'evcharger', '/Current'], ['evPower', 'evcharger', '/Ac/Power'],
+  ['evL1Power', 'evcharger', '/Ac/L1/Power'], ['evL2Power', 'evcharger', '/Ac/L2/Power'],
+  ['evL3Power', 'evcharger', '/Ac/L3/Power'], ['evSessionEnergy', 'evcharger', '/Session/Energy'],
+  ['evSessionTime', 'evcharger', '/Session/Time'],
+];
+
+// Declaration-only ESM removal, with each unchanged module body in its own scope.
+// Explicit dependency bindings preserve the real public interfaces without collisions.
+const dependencies = {
+  config: '',
+  telemetry: 'const { validateShadowConfig } = config;',
+  'time-grid': 'const { PRODUCT_RULES } = config;',
+  tariff: '', 'session-ledger': '', 'mqtt-payload': '',
+  planner: 'const { PRODUCT_RULES, validateShadowConfig } = config;\n' +
+    'const { nextMobilityWindow } = timeGrid;\nconst { encodeSessionRecord } = sessionLedger;',
+};
+const binding = name => name.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
+function embed(...names) {
+  return names.map(name => {
+    const source = readFileSync(new URL(`src/ess-shadow/${name}.mjs`, root), 'utf8');
+    const exports = [...source.matchAll(/^export (?:const|let|function|class) (\w+)/gm)].map(match => match[1]);
+    const body = source.replace(/^import\s+[\s\S]*?\sfrom\s+['"][^'"]+['"];\r?\n/gm, '')
+      .replace(/^export (?=(?:const|let|function|class)\b)/gm, '');
+    return `const ${binding(name)} = (() => {\n${dependencies[name]}\n${body}\nreturn { ${exports.join(', ')} };\n})();\n`;
+  }).join('\n');
+}
+
+const localConfig = `// Edit these non-secret site values locally in Node-RED.
+const local = {
+  EV_PHASES: null,
+  EV_PHASE_INDEXES: null,
+  GRID_CONNECTION_LIMIT_KW: null,
+  GRID_RESERVE_KW: null,
+  GRID_PHASE_LIMIT_A: null,
+  GRID_PHASE_RESERVE_A: null,
+};
+`;
+
+const configAdapter = `
+let rt = flow.get('essShadow');
+if (!rt) {
+  rt = { generation: flow.get('essShadowGeneration') || 0, serial: 0,
+    started: false, booted: false, announced: false, bootReads: {}, samples: {},
+    ledger: { ready: false, record: null, slot: null }, io: null, httpPending: null,
+    tariff: null, view: null, lastPlanId: null, prefix: null };
+}
+rt.config = config.validateShadowConfig({
+  evPhases: local.EV_PHASES, evPhaseIndexes: local.EV_PHASE_INDEXES,
+  gridConnectionLimitKw: local.GRID_CONNECTION_LIMIT_KW, gridReserveKw: local.GRID_RESERVE_KW,
+  gridPhaseLimitA: local.GRID_PHASE_LIMIT_A, gridPhaseReserveA: local.GRID_PHASE_RESERVE_A,
+});
+flow.set('essShadow', rt);
+if (['BOOT', 'TICK', 'PLAN_TICK', 'POLL'].includes(msg.topic)) return { event: { type: msg.topic } };
+if (msg.topic !== 'SAMPLE' || !${JSON.stringify(inputs.map(([key]) => key))}.includes(msg.key)) return null;
+return { event: { type: 'SAMPLE', key: msg.key,
+  value: typeof msg.value === 'number' && Number.isFinite(msg.value) ? msg.value : null,
+  observedAtMs: Number.isSafeInteger(msg.observedAtMs) ? msg.observedAtMs : Date.now() } };
+`;
+
+const routerAdapter = `
+const rt = flow.get('essShadow');
+const event = msg.event;
+if (!rt || !event) return null;
+if (event.type === 'SAMPLE') {
+  if (!${JSON.stringify(inputs.map(([key]) => key))}.includes(event.key)) return null;
+  rt.samples[event.key] = { value: typeof event.value === 'number' && Number.isFinite(event.value) ? event.value : null,
+    observedAtMs: Number.isSafeInteger(event.observedAtMs) ? event.observedAtMs : Date.now() };
+  flow.set('essShadow', rt);
+} else if (!['BOOT', 'TICK', 'PLAN_TICK', 'POLL'].includes(event.type)) return null;
+// Any first input also recovers after a config-only deploy without a restarted Inject.
+if (!rt.started) return [null, {}, event.type === 'POLL' ? {} : null];
+if (event.type === 'POLL') return [null, null, {}];
+if (!rt.booted || event.type === 'BOOT') return null;
+return [{ event: { type: event.type === 'PLAN_TICK' ? 'PLAN_TICK' : 'TICK' } }, null, null];
+`;
+
+const ledgerStart = `
+const rt = flow.get('essShadow');
+if (!rt || rt.started) return null;
+rt.started = true;
+rt.prefix = rt.config.config.sessionFilePrefix;
+rt.bootId = rt.generation + ':' + (++rt.serial);
+rt.bootReads = {};
+flow.set('essShadow', rt);
+return [['a', 'b'].map(slot => ({ filename: rt.prefix + '-' + slot + '.json',
+  slot, requestId: rt.bootId, generation: rt.generation }))];
+`;
+
+const ledgerCollect = `
+const rt = flow.get('essShadow');
+if (!rt || rt.booted || !rt.started || msg.requestId !== rt.bootId || msg.generation !== rt.generation ||
+    !['a', 'b'].includes(msg.slot) || msg.filename !== rt.prefix + '-' + msg.slot + '.json' ||
+    rt.bootReads[msg.slot]) return null;
+const missing = msg.error?.code === 'ENOENT';
+rt.bootReads[msg.slot] = sessionLedger.decodeSessionSlot(missing ? null : msg.error ? '' : msg.payload, msg.slot);
+if (msg.error && !missing) rt.bootReadFailed = true;
+if (!rt.bootReads.a || !rt.bootReads.b) { flow.set('essShadow', rt); return null; }
+const selected = sessionLedger.selectLatestSessionSlot(rt.bootReads.a, rt.bootReads.b);
+rt.ledger = { ready: !rt.bootReadFailed && selected.kind !== 'invalid',
+  record: selected.kind === 'valid' ? selected.record : null,
+  slot: selected.kind === 'valid' ? selected.slot : null };
+rt.booted = true;
+flow.set('essShadow', rt);
+return { event: { type: 'BOOT' } };
+`;
+
+const requestAdapter = `
+const rt = flow.get('essShadow');
+if (!rt) return null;
+rt.httpPending = { id: rt.generation + ':' + (++rt.serial), generation: rt.generation, startedAtMs: Date.now() };
+flow.set('essShadow', rt);
+return { payload: tariff.buildTibberGraphqlBody(), requestId: rt.httpPending.id,
+  generation: rt.generation, requestTimeout: 10000, followRedirects: false };
+`;
+
+const responseAdapter = `
+const rt = flow.get('essShadow');
+const pending = rt?.httpPending;
+if (!pending || pending.generation !== rt.generation || msg.generation !== rt.generation ||
+    msg.requestId !== pending.id) return null;
+rt.httpPending = null;
+let payload;
+if (msg.statusCode === 200 && !msg.error) {
+  try { payload = typeof msg.payload === 'string' ? JSON.parse(msg.payload) : msg.payload; } catch {}
+}
+const nowMs = Date.now();
+const window = timeGrid.nextMobilityWindow(nowMs);
+const result = tariff.normalizeTariff(payload, { nowMs, deadlineMs: window.deadlineMs,
+  fetchedAtMs: pending.startedAtMs, maxPriceAgeSeconds: rt.config.config.maxPriceAgeSeconds });
+rt.tariff = result.ok ? result : null;
+flow.set('essShadow', rt);
+return { event: { type: result.ok ? 'PRICE_UPDATED' : 'PRICE_INVALID' } };
+`;
+
+const plannerAdapter = `
+const rt = flow.get('essShadow');
+if (!rt?.booted || !['BOOT', 'TICK', 'PLAN_TICK', 'LEDGER_SAVED', 'PRICE_UPDATED',
+    'PRICE_INVALID', 'TELEMETRY_INVALID', 'BROKER_CONNECTED'].includes(msg.event?.type)) return null;
+const nowMs = Date.now();
+const window = timeGrid.nextMobilityWindow(nowMs);
+const snapshot = telemetry.normalizeTelemetry(rt.samples, nowMs, rt.config.config);
+if (rt.prefix !== rt.config.config.sessionFilePrefix) { rt.ledger.ready = false; rt.io = null; }
+let write = null;
+if (rt.ledger.ready && snapshot.ok && !rt.io) {
+  // Samples may still belong to the prior window for up to the telemetry age bound.
+  const observation = { ...timeGrid.nextMobilityWindow(snapshot.observedAtMs), observedAtMs: snapshot.observedAtMs,
+    connected: snapshot.evcs.connected, sessionEnergyKwh: snapshot.evcs.sessionEnergyKwh,
+    sessionTimeSeconds: snapshot.evcs.sessionTimeSeconds };
+  const candidate = rt.ledger.record ? sessionLedger.advanceSessionRecord(rt.ledger.record, observation)
+    : sessionLedger.createSessionRecord(observation);
+  if (!candidate.ok) rt.ledger.ready = false;
+  else if (!rt.ledger.record || candidate.changed) {
+    const slot = sessionLedger.nextSessionSlot(rt.ledger.slot);
+    rt.io = { id: rt.generation + ':' + (++rt.serial), generation: rt.generation,
+      slot, record: candidate.record, bytes: sessionLedger.encodeSessionRecord(candidate.record),
+      filename: rt.prefix + '-' + slot + '.json' };
+    write = { filename: rt.io.filename, payload: rt.io.bytes,
+      requestId: rt.io.id, generation: rt.generation };
+  }
+}
+let prices = rt.tariff;
+let displayPrices = prices;
+if (prices) {
+  const current = prices.intervals.find(slot => slot.startMs <= nowMs && nowMs < slot.endMs);
+  prices = { ...prices, currentPrice: current?.totalEurPerKwh ?? null };
+  displayPrices = { ...prices,
+    ok: prices.ok && !!current && prices.coverageEndMs >= window.deadlineMs &&
+      nowMs >= prices.fetchedAtMs && nowMs - prices.fetchedAtMs <= rt.config.config.maxPriceAgeSeconds * 1000 };
+}
+const plan = planner.buildShadowPlan({ nowMs, config: rt.config.config, window,
+  telemetry: snapshot, tariff: prices, session: rt.ledger.ready && !rt.io ? rt.ledger.record : null });
+// Storage uncertainty dominates other invalid input: never display a usable candidate.
+if (!rt.ledger.ready || rt.io) {
+  plan.status = 'PLAN_INVALID'; plan.reason = 'SESSION_LEDGER_INVALID';
+  plan.cycles = []; plan.validUntilMs = null;
+  plan.planId = planner.computePlanId(plan);
+}
+rt.view = { nowMs, plan, telemetry: snapshot, tariff: displayPrices };
+const changed = rt.lastPlanId !== plan.planId;
+const intents = [];
+if (!rt.ledger.ready) intents.push({ kind: 'PLAN' });
+else {
+  if (msg.event.type === 'BOOT') intents.push({ kind: 'BOOT' });
+  if (msg.event.type === 'BROKER_CONNECTED') intents.push({ kind: 'AVAILABILITY' });
+  intents.push({ kind: 'STATUS' });
+  if (changed || msg.event.type === 'PLAN_TICK') intents.push({ kind: 'PLAN' });
+  if (changed) intents.push({ kind: 'EVENT', code: plan.status === 'PLAN_INVALID' ? 'PLAN_INVALID' : 'PLAN_CHANGED' });
+}
+rt.lastPlanId = plan.planId;
+flow.set('essShadow', rt);
+node.status({ fill: plan.status === 'PLAN_INVALID' ? 'red' : 'blue', shape: 'dot', text: plan.status });
+return [write, intents];
+`;
+
+const verifyAdapter = `
+const rt = flow.get('essShadow');
+const io = rt?.io;
+if (!io || io.generation !== rt.generation || msg.generation !== rt.generation ||
+    msg.requestId !== io.id || msg.filename !== io.filename ||
+    io.filename !== rt.config.config.sessionFilePrefix + '-' + io.slot + '.json') return null;
+const decoded = sessionLedger.decodeSessionSlot(msg.payload, io.slot);
+const exact = !msg.error && msg.payload === io.bytes && decoded.kind === 'valid' &&
+  sessionLedger.encodeSessionRecord(decoded.record) === io.bytes;
+rt.io = null;
+if (exact) rt.ledger = { ready: true, record: decoded.record, slot: io.slot };
+else rt.ledger.ready = false;
+flow.set('essShadow', rt);
+return { event: { type: exact ? 'LEDGER_SAVED' : 'TICK' } };
+`;
+
+const publishAdapter = `
+const rt = flow.get('essShadow');
+if (!rt?.booted || !rt.view || (!rt.ledger.ready && msg.kind !== 'PLAN')) return null;
+const runtime = [], retained = [], debug = [];
+const discovery = mqttPayload.buildDiscoveryMessages();
+const allowed = new Set(['ess_control/cerbo/status', 'ess_control/cerbo/plan', 'ess_control/cerbo/event',
+  'ess_control/cerbo/availability', ...discovery.map(message => message.topic)]);
+const send = (topic, payload, retain) => {
+  if (!allowed.has(topic)) return;
+  (retain ? retained : runtime).push({ topic, payload: typeof payload === 'string' ? payload : JSON.stringify(payload),
+    qos: 1, retain });
+};
+const event = code => mqttPayload.buildEventPayload({ code, atMs: rt.view.nowMs, planId: rt.view.plan.planId });
+try {
+  if (msg.kind === 'STATUS') send('ess_control/cerbo/status', mqttPayload.buildStatusPayload(rt.view), false);
+  else if (msg.kind === 'PLAN') {
+    send('ess_control/cerbo/plan', mqttPayload.buildPlanPayload(rt.view.plan), false);
+    debug.push({ payload: event(rt.view.plan.status === 'PLAN_INVALID' ? 'PLAN_INVALID' : 'PLAN_CHANGED') });
+  } else if (msg.kind === 'EVENT') {
+    const payload = event(msg.code);
+    send('ess_control/cerbo/event', payload, false);
+    debug.push({ payload });
+  } else if (msg.kind === 'BOOT' && !rt.announced) {
+    for (const message of discovery) send(message.topic, message.payload, true);
+    const availability = mqttPayload.buildAvailabilityMessage(true);
+    send(availability.topic, availability.payload, true);
+    send('ess_control/cerbo/event', event('STARTUP'), false);
+    rt.announced = true;
+  } else if (msg.kind === 'AVAILABILITY') {
+    const availability = mqttPayload.buildAvailabilityMessage(true);
+    send(availability.topic, availability.payload, true);
+  } else return null;
+} catch {
+  // Projection errors contain no upstream text and cannot leak partial publications.
+  return null;
+}
+flow.set('essShadow', rt);
+return [runtime, retained, debug];
+`;
+
+const errorAdapter = `
+const rt = flow.get('essShadow');
+if (!rt) return null;
+const source = msg.error?.source?.id || msg.status?.source?.id;
+if (source === 'shadow-tibber-http') {
+  const pending = rt.httpPending;
+  if (!msg.error || !pending || pending.generation !== rt.generation ||
+      msg.generation !== rt.generation || msg.requestId !== pending.id) return null;
+  rt.httpPending = null; rt.tariff = null;
+  flow.set('essShadow', rt);
+  return { event: { type: 'PRICE_INVALID' } };
+}
+if (['shadow-ledger-write', 'shadow-ledger-readback'].includes(source)) {
+  const io = rt.io;
+  if (!msg.error || !io || io.generation !== rt.generation || msg.generation !== rt.generation ||
+      msg.requestId !== io.id || msg.filename !== io.filename) return null;
+  rt.io = null; rt.ledger.ready = false;
+  flow.set('essShadow', rt);
+  return { event: { type: 'TICK' } };
+}
+const inputKeys = ${JSON.stringify(Object.fromEntries(inputs.map(([key]) => [`shadow-input-${key}`, key])))};
+if (Object.hasOwn(inputKeys, source) && (msg.error || msg.status?.fill === 'red')) {
+  delete rt.samples[inputKeys[source]];
+  flow.set('essShadow', rt);
+  return { event: { type: 'TELEMETRY_INVALID' } };
+}
+if (['shadow-mqtt-runtime', 'shadow-mqtt-retained'].includes(source) && !msg.error && msg.status?.fill === 'green') {
+  return { event: { type: 'BROKER_CONNECTED' } };
+}
+return null;
+`;
+
+export function buildEssShadowFlow() {
+  const policy = runtimePublishPolicy();
+  const nodes = [{ id: tab, type: 'tab', label: 'Cerbo ESS + EV shadow (READ ONLY)', disabled: false,
+    info: 'Passive observer. Select all thirteen local input services and fill site limits. Configure HTTP and MQTT credentials in their credential dialogs only.' }];
+  const add = (id, type, name, wires, properties = {}) => {
+    const index = nodes.length;
+    nodes.push({ id, type, z: tab, name, ...properties,
+      x: 160 + (index % 4) * 300, y: 80 + Math.floor(index / 4) * 90, wires });
+  };
+  const fn = (id, name, func, wires, extra = {}) => add(id, 'function', name, wires, {
+    func, outputs: wires.length, timeout: 0, noerr: 0, initialize: '', finalize: '', libs: [], ...extra,
+  });
+  const inject = (id, name, topic, once, repeat = '') => add(id, 'inject', name, [['shadow-config']], {
+    props: [{ p: 'topic', vt: 'str' }], topic, repeat, crontab: '', once, onceDelay: '0.5',
+  });
+  inject('shadow-boot', 'BOOT: read both session slots', 'BOOT', true);
+  inject('shadow-tick', 'Telemetry / status every 10 seconds', 'TICK', false, String(policy.statusEverySeconds));
+  inject('shadow-plan-tick', 'Republish plan every 60 seconds', 'PLAN_TICK', false, String(policy.planEverySeconds));
+  inject('shadow-tibber-poll', 'Tibber poll every 5 minutes', 'POLL', true, '300');
+  fn('shadow-config', 'LOCAL CONFIG: non-secret site limits', localConfig + embed('config') + configAdapter,
+    [['shadow-router']], { initialize: "flow.set('essShadowGeneration', (flow.get('essShadowGeneration') || 0) + 1);\nflow.set('essShadow', null);" });
+  fn('shadow-router', 'Allowlisted inputs / ledger boot gate', routerAdapter,
+    [['shadow-planner'], ['shadow-ledger-start'], ['shadow-tibber-request']]);
+  for (const [key, serviceType, path] of inputs) {
+    add(`shadow-input-${key}`, `victron-input-${serviceType}`, `SELECT SERVICE: ${key}`,
+      [[`shadow-sample-${key}`]], { service: '', serviceObj: {}, path,
+        pathObj: { path, type: ['evStatus', 'evMode'].includes(key) ? 'integer' : 'float', name: key }, onlyChanges: false });
+    fn(`shadow-sample-${key}`, `Sanitize ${key} sample`, `return { topic: 'SAMPLE', key: '${key}',\n` +
+      "value: typeof msg.payload === 'number' && Number.isFinite(msg.payload) ? msg.payload : null, observedAtMs: Date.now() };",
+    [['shadow-config']]);
+  }
+  fn('shadow-ledger-start', 'Read both session slots', ledgerStart, [['shadow-ledger-read']]);
+  const reader = { filename: 'filename', filenameType: 'msg', format: 'utf8', encoding: 'utf8',
+    chunk: false, sendError: true, allProps: true };
+  add('shadow-ledger-read', 'file in', 'Read boot slots', [['shadow-ledger-collect']], reader);
+  fn('shadow-ledger-collect', 'Validate newest slot before boot completion', embed('session-ledger') + ledgerCollect,
+    [['shadow-planner']]);
+  fn('shadow-tibber-request', 'Public price query / request identity', embed('tariff') + requestAdapter,
+    [['shadow-tibber-http']]);
+  add('shadow-tibber-http', 'http request', 'Tibber HTTPS: configure local HTTP credential', [['shadow-tibber-response']], {
+    method: 'POST', ret: 'txt', paytoqs: 'ignore', url: 'https://api.tibber.com/v1-beta/gql',
+    tls: '', persist: false, proxy: '', insecureHTTPParser: false, authType: 'bearer', senderr: false, headers: [],
+  });
+  fn('shadow-tibber-response', 'Correlate / reduce HTTP envelope', embed('config', 'time-grid', 'tariff') + responseAdapter,
+    [['shadow-planner']]);
+  fn('shadow-planner', 'Shadow plan / durable session candidates',
+    embed('config', 'time-grid', 'telemetry', 'session-ledger', 'planner') + plannerAdapter,
+    [['shadow-ledger-write'], ['shadow-publish']]);
+  // Core overwrite mode emits its output only after the write stream closes.
+  add('shadow-ledger-write', 'file', 'Overwrite inactive slot and close', [['shadow-ledger-readback']], {
+    filename: 'filename', filenameType: 'msg', appendNewline: false, createDir: false,
+    overwriteFile: 'true', encoding: 'utf8',
+  });
+  add('shadow-ledger-readback', 'file in', 'Read closed file byte-for-byte', [['shadow-ledger-verify']], reader);
+  fn('shadow-ledger-verify', 'Accept only correlated exact readback', embed('session-ledger') + verifyAdapter,
+    [['shadow-planner']]);
+  fn('shadow-publish', 'Task-5 projection / exact topic allowlist', embed('mqtt-payload') + publishAdapter,
+    [['shadow-mqtt-runtime'], ['shadow-mqtt-retained'], ['shadow-debug']]);
+  const mqtt = { topic: '', qos: '1', respTopic: '', contentType: '', userProps: '', correl: '', expiry: '', broker: 'shadow-mqtt-broker' };
+  add('shadow-mqtt-runtime', 'mqtt out', 'Status / plan / events (non-retained)', [], { ...mqtt, retain: 'false' });
+  add('shadow-mqtt-retained', 'mqtt out', 'Discovery / availability (retained)', [], { ...mqtt, retain: 'true' });
+  nodes.push({ id: 'shadow-mqtt-broker', type: 'mqtt-broker', name: 'LOCAL publish-only broker',
+    broker: '', port: '1883', clientid: '', autoConnect: true, usetls: false, protocolVersion: '4',
+    keepalive: '60', cleansession: true, autoUnsubscribe: true,
+    birthTopic: '', birthQos: '1', birthPayload: '', birthRetain: 'false', birthMsg: {},
+    closeTopic: 'ess_control/cerbo/availability', closeQos: '1', closePayload: 'offline', closeRetain: 'true', closeMsg: {},
+    willTopic: 'ess_control/cerbo/availability', willQos: '1', willPayload: 'offline', willRetain: 'true', willMsg: {},
+    sessionExpiry: '',
+  });
+  add('shadow-debug', 'debug', 'Fixed-code sanitized shadow events', [], {
+    active: true, tosidebar: true, console: false, tostatus: false, complete: 'payload',
+    targetType: 'msg', statusVal: '', statusType: 'auto',
+  });
+  // File-in errors already use their normal output with correlation properties intact.
+  add('shadow-catch', 'catch', 'Reduce caught envelopes', [['shadow-io-error']], {
+    scope: ['shadow-tibber-http', 'shadow-ledger-write', ...inputs.map(([key]) => `shadow-input-${key}`)],
+    uncaught: false,
+  });
+  add('shadow-status', 'status', 'Reduce connection status envelopes', [['shadow-io-error']], {
+    scope: ['shadow-tibber-http', 'shadow-ledger-write', 'shadow-mqtt-runtime', 'shadow-mqtt-retained',
+      ...inputs.map(([key]) => `shadow-input-${key}`)],
+  });
+  fn('shadow-io-error', 'Discard all error / status text', errorAdapter, [['shadow-planner']]);
+  add('shadow-instructions', 'comment', 'READ ONLY: select inputs, enter site limits, configure local credentials', [], {
+    info: 'Core + Victron input nodes only. Broker account must be publish-only. Two session slots live in the Node-RED writable user directory; retain them across deployments. Both boot reads finish before publication. Discovery expires status after 30 seconds and plans after 180 seconds.',
+  });
+  return nodes;
+}
+
+export function serializeEssShadowFlow(nodes) {
+  return `${JSON.stringify(nodes, null, 2)}\n`;
+}
+
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  writeFileSync(fileURLToPath(new URL('flows-ess-shadow.json', root)), serializeEssShadowFlow(buildEssShadowFlow()), 'utf8');
+}
