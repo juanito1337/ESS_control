@@ -4,7 +4,9 @@
   "engines": { "node": ">=22.0.0" },
   "scripts": {
     "test": "node --test",
-    "build": "node scripts/build-cerbo-test-flow.mjs",
+    "build:cerbo-test": "node scripts/build-cerbo-test-flow.mjs",
+    "build:ess-shadow": "node scripts/build-ess-shadow-flow.mjs",
+    "build": "npm run build:cerbo-test && npm run build:ess-shadow",
     "verify": "npm run build && npm test"
   }
 }
