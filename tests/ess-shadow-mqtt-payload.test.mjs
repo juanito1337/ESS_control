@@ -1,0 +1,211 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  buildStatusPayload, buildPlanPayload, buildEventPayload,
+  runtimePublishPolicy, buildAvailabilityMessage, buildDiscoveryMessages,
+} from '../src/ess-shadow/mqtt-payload.mjs';
+
+const NOW = Date.parse('2026-11-01T12:00:00Z');
+const cycle = {
+  startMs: NOW, endMs: NOW + 900_000.125, priceEurPerKwh: 0.123456789,
+  currentA: 10, powerKw: 6.9, energyKwh: 1.725123456, costEur: 0.212978201,
+  evAction: 'EV_GRID_CHEAP', energySource: 'GRID_CHEAP', essAction: 'ESS_NORMAL',
+  reason: 'CHEAPEST_BELOW_CAP',
+};
+const plan = {
+  schemaVersion: 1, planId: 'fnv1a-1234abcd', createdAtMs: NOW,
+  validUntilMs: NOW + 30_000, status: 'PLAN_VALID', reason: 'CHEAPEST_BELOW_CAP',
+  evState: 'CHARGING', observerMode: 'NODE_RED_SHADOW', controlOwner: 'EXTERNAL_OR_NONE',
+  planningQuality: 'PRICE_ONLY_CONSERVATIVE', forecastQuality: 'unavailable',
+  windowId: '2026-11-02@07:00[Europe/Berlin]', deadlineMs: NOW + 64_800_000,
+  targetKwh: 10, deliveredKwh: 8.274876544, remainingKwh: 1.725123456,
+  plannedKwh: 1.725123456, missingKwh: 0, totalCostEur: 0.212978201,
+  nextStartMs: NOW, nextEndMs: cycle.endMs, plannedPvKwh: 0,
+  plannedGridKwh: 1.725123456, plannedBatteryKwh: 0, plannedBatteryExportKwh: 0,
+  essAction: 'ESS_NORMAL', cycles: [cycle],
+};
+const telemetry = {
+  ok: true, errors: [], observedAtMs: NOW - 1250, maxAgeMs: 1250,
+  system: { soc: 74.123456, minSoc: 20 },
+  evcs: { state: 'CHARGING', connected: true, charging: true, mode: 'MANUAL',
+    setCurrentA: 10, maxCurrentA: 16, currentA: 10.123456, powerKw: 6.9123456,
+    phasePowerKw: [2.3, 2.3, 2.3], sessionEnergyKwh: 8.274876544, sessionTimeSeconds: 600 },
+};
+const tariff = { ok: true, code: 'OK', intervalMinutes: 15, intervals: [
+  { startMs: NOW, endMs: NOW + 900_000, totalEurPerKwh: 0.123456789 }],
+  currentPrice: 0.123456789, fetchedAtMs: NOW - 2500, ageMs: 2500,
+  coverageEndMs: NOW + 900_000 };
+const input = { nowMs: NOW, plan, telemetry, tariff };
+const forbidden = ['Bearer ', 'token-value', 'home-id', 'com.victronenergy', 'serial-number'];
+
+// Each assertion protects a wire contract: leaked fields/values, unsafe topics,
+// missing expiry, lost cycles, precision mutation, or invalid data shown as valid.
+test('discovery exposes display entities and no command surface', () => {
+  const messages = buildDiscoveryMessages();
+  assert.equal(messages.length, 11);
+  assert.ok(messages.every(m => m.qos === 1 && m.retain === true));
+  const entities = [
+    ['binary_sensor', 'ev_connected', 'ev_connected'],
+    ['sensor', 'plan_status', 'plan_status'], ['sensor', 'ev_power', 'ev_power_kw'],
+    ['sensor', 'ev_session_energy', 'ev_session_energy_kwh'], ['sensor', 'battery_soc', 'battery_soc'],
+    ['sensor', 'min_soc', 'min_soc'], ['sensor', 'current_price', 'current_price_eur_per_kwh'],
+    ['sensor', 'next_start', 'next_start'], ['sensor', 'next_end', 'next_end'],
+    ['sensor', 'missing_kwh', 'missing_kwh'], ['sensor', 'future_cycles', 'status'],
+  ];
+  assert.deepEqual(messages.map(m => m.topic), entities.map(([type, name]) =>
+    `homeassistant/${type}/ess_control_cerbo_${name}/config`));
+  for (const [index, [, name, field]] of entities.entries()) {
+    const config = messages[index].payload;
+    assert.equal(config.unique_id, `ess_control_cerbo_${name}`);
+    assert.equal(config.state_topic, name === 'future_cycles' ? 'ess_control/cerbo/plan' : 'ess_control/cerbo/status');
+    assert.equal(config.value_template, name === 'ev_connected'
+      ? "{{ 'ON' if value_json.ev_connected else 'OFF' }}" : `{{ value_json.${field} }}`);
+    assert.equal(config.availability_topic, 'ess_control/cerbo/availability');
+  }
+  assert.equal(messages[0].payload.payload_on, 'ON');
+  assert.equal(messages[0].payload.payload_off, 'OFF');
+  assert.equal(messages[10].payload.json_attributes_topic, 'ess_control/cerbo/plan');
+  assert.equal(JSON.stringify(messages).includes('command_topic'), false);
+  const topics = messages.flatMap(m => [m.topic, m.payload.state_topic,
+    m.payload.availability_topic, m.payload.json_attributes_topic].filter(Boolean));
+  assert.ok(topics.every(topic => !/command|\/set|\/start|\/stop|subscription/i.test(topic)));
+  assert.throws(() => buildDiscoveryMessages('token-value/command'), /prefix/i);
+});
+
+test('status and plan recursively exclude secrets and service identifiers', () => {
+  const secret = forbidden.join(' ');
+  const hostilePlan = { ...plan, secret, planId: secret, windowId: secret,
+    reason: secret, status: secret, evState: secret, controlOwner: secret,
+    observerMode: secret, planningQuality: secret, forecastQuality: secret, essAction: secret,
+    targetKwh: { token: secret }, cycles: [{ ...cycle, secret, evAction: secret,
+      energySource: secret, essAction: secret, reason: secret, powerKw: { secret } }] };
+  const hostileInput = { ...input, plan: hostilePlan, secret,
+    telemetry: { ...telemetry, errors: [new Error(secret)], secret,
+      evcs: { ...telemetry.evcs, mode: secret, state: secret, secret } },
+    tariff: { ...tariff, secret, currentPrice: { secret } } };
+  const json = JSON.stringify([buildStatusPayload(hostileInput), buildPlanPayload(hostilePlan)]);
+  for (const word of forbidden) assert.equal(json.includes(word), false, word);
+  assert.deepEqual(Object.keys(buildStatusPayload(input)).sort(), [
+    'schema_version', 'observed_at', 'availability', 'control_owner', 'plan_status', 'reason',
+    'ev_connected', 'ev_state', 'ev_mode', 'ev_power_kw', 'ev_current_a', 'ev_session_energy_kwh',
+    'battery_soc', 'min_soc', 'current_price_eur_per_kwh', 'next_start', 'next_end',
+    'target_kwh', 'missing_kwh', 'telemetry_age_s', 'price_age_s',
+  ].sort());
+});
+
+test('status and plan are non-retained and eligible for sixty-second republish', () => {
+  assert.deepEqual(runtimePublishPolicy(), { statusEverySeconds: 10, planEverySeconds: 60,
+    statusRetain: false, planRetain: false, eventRetain: false });
+});
+
+test('availability is retained and display entities expire after missed publishes', () => {
+  assert.deepEqual(buildAvailabilityMessage(true), {
+    topic: 'ess_control/cerbo/availability', payload: 'online', qos: 1, retain: true });
+  assert.deepEqual(buildAvailabilityMessage(false), {
+    topic: 'ess_control/cerbo/availability', payload: 'offline', qos: 1, retain: true });
+  assert.throws(() => buildAvailabilityMessage('online'), /boolean/i);
+  const configs = buildDiscoveryMessages().map(message => message.payload);
+  assert.deepEqual(configs.map(config => config.expire_after), [30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 180]);
+  assert.ok(configs.every(config => config.payload_available === 'online' && config.payload_not_available === 'offline'));
+});
+
+test('status projects typed telemetry with ISO times and independently derived ages', () => {
+  assert.deepEqual(buildStatusPayload({ ...input,
+    telemetry: { ...telemetry, maxAgeMs: 999999 }, tariff: { ...tariff, ageMs: 999999 } }), {
+    schema_version: 1, observed_at: '2026-11-01T12:00:00.000Z', availability: 'online',
+    control_owner: 'EXTERNAL_OR_NONE', plan_status: 'PLAN_VALID', reason: 'CHEAPEST_BELOW_CAP',
+    ev_connected: true, ev_state: 'CHARGING', ev_mode: 'MANUAL', ev_power_kw: 6.912,
+    ev_current_a: 10.123, ev_session_energy_kwh: 8.275, battery_soc: 74.123, min_soc: 20,
+    current_price_eur_per_kwh: 0.123457, next_start: '2026-11-01T12:00:00.000Z',
+    next_end: '2026-11-01T12:15:00.000Z', target_kwh: 10, missing_kwh: 0,
+    telemetry_age_s: 1.25, price_age_s: 2.5,
+  });
+});
+
+test('absent EV leaves EV display numbers null while preserving battery and tariff readings', () => {
+  const status = buildStatusPayload({ ...input, telemetry: { ...telemetry,
+    evcs: { ...telemetry.evcs, connected: false, state: 'DISCONNECTED' } } });
+  assert.equal(status.ev_connected, false);
+  assert.equal(status.ev_state, 'EV_ABSENT');
+  for (const key of ['ev_mode', 'ev_power_kw', 'ev_current_a', 'ev_session_energy_kwh']) assert.equal(status[key], null);
+  assert.equal(status.battery_soc, 74.123);
+  assert.equal(status.current_price_eur_per_kwh, 0.123457);
+});
+
+test('missing or invalid snapshots cannot expose stale or malformed display numbers', () => {
+  for (const invalid of [null, { ...telemetry, ok: false },
+    { ...telemetry, observedAtMs: NOW + 1 },
+    { ...telemetry, system: { soc: Infinity, minSoc: 20 } },
+    { ...telemetry, evcs: { ...telemetry.evcs, powerKw: 'token-value' } }]) {
+    const status = buildStatusPayload({ ...input, telemetry: invalid });
+    for (const key of ['ev_connected', 'ev_mode', 'ev_power_kw', 'ev_current_a',
+      'ev_session_energy_kwh', 'battery_soc', 'min_soc', 'telemetry_age_s']) assert.equal(status[key], null, key);
+    assert.equal(status.availability, 'offline');
+  }
+  for (const invalid of [null, { ...tariff, ok: false }, { ...tariff, fetchedAtMs: NOW + 1 },
+    { ...tariff, currentPrice: NaN }]) {
+    const status = buildStatusPayload({ ...input, tariff: invalid });
+    assert.equal(status.current_price_eur_per_kwh, null);
+    assert.equal(status.price_age_s, null);
+    assert.equal(status.availability, 'offline');
+  }
+  assert.equal(buildStatusPayload({ ...input, nowMs: Infinity }).observed_at, null);
+  assert.equal(buildStatusPayload({ ...input, plan: { ...plan, status: 'PLAN_INVALID' } }).availability, 'offline');
+});
+
+test('plan projects every scalar and cycle through snake_case display fields', () => {
+  assert.deepEqual(buildPlanPayload(plan), {
+    schema_version: 1, plan_id: 'fnv1a-1234abcd', created_at: '2026-11-01T12:00:00.000Z',
+    valid_until: '2026-11-01T12:00:30.000Z', status: 'PLAN_VALID', reason: 'CHEAPEST_BELOW_CAP',
+    ev_state: 'CHARGING', observer_mode: 'NODE_RED_SHADOW', control_owner: 'EXTERNAL_OR_NONE',
+    planning_quality: 'PRICE_ONLY_CONSERVATIVE', forecast_quality: 'unavailable',
+    window_id: '2026-11-02@07:00[Europe/Berlin]', deadline: '2026-11-02T06:00:00.000Z',
+    target_kwh: 10, delivered_kwh: 8.275, remaining_kwh: 1.725, planned_kwh: 1.725,
+    missing_kwh: 0, total_cost_eur: 0.213, next_start: '2026-11-01T12:00:00.000Z',
+    next_end: '2026-11-01T12:15:00.000Z', planned_pv_kwh: 0, planned_grid_kwh: 1.725,
+    planned_battery_kwh: 0, planned_battery_export_kwh: 0, ess_action: 'ESS_NORMAL',
+    cycles: [{ start: '2026-11-01T12:00:00.000Z', end: '2026-11-01T12:15:00.000Z',
+      price_eur_per_kwh: 0.123457, current_a: 10, power_kw: 6.9, energy_kwh: 1.725,
+      cost_eur: 0.213, ev_action: 'EV_GRID_CHEAP', energy_source: 'GRID_CHEAP',
+      ess_action: 'ESS_NORMAL', reason: 'CHEAPEST_BELOW_CAP' }],
+  });
+});
+
+test('presentation rounding never changes planning inputs and preserves negative prices', () => {
+  const before = structuredClone(input);
+  buildStatusPayload(input);
+  buildPlanPayload(plan);
+  assert.deepEqual(input, before);
+  assert.equal(buildStatusPayload({ ...input, tariff: { ...tariff, currentPrice: -0.123456789 } }).current_price_eur_per_kwh, -0.123457);
+  assert.equal(plan.cycles[0].endMs, NOW + 900_000.125);
+  assert.equal(buildPlanPayload({ ...plan, targetKwh: NaN }).target_kwh, null);
+});
+
+test('plan preserves all cycles up to 144 and rejects oversized lists instead of hiding cycles', () => {
+  const cycles = Array.from({ length: 144 }, (_, i) => ({ ...cycle,
+    startMs: NOW + i * 900_000, endMs: NOW + (i + 1) * 900_000 }));
+  const payload = buildPlanPayload({ ...plan, cycles });
+  assert.equal(payload.cycles.length, 144);
+  assert.equal(payload.cycles[143].start, '2026-11-02T23:45:00.000Z');
+  assert.throws(() => buildPlanPayload({ ...plan, cycles: [...cycles, cycle] }), /cycles/i);
+  assert.deepEqual(buildPlanPayload(null).cycles, []);
+});
+
+test('events allow only fixed codes and bounded plan identifiers with ISO timestamps', () => {
+  for (const code of ['STARTUP', 'PLAN_CHANGED', 'PLAN_INVALID', 'TELEMETRY_INVALID',
+    'TELEMETRY_STALE', 'PRICE_INVALID', 'PRICE_STALE', 'SESSION_LEDGER_INVALID']) {
+    assert.deepEqual(buildEventPayload({ code, atMs: NOW, planId: plan.planId,
+      message: 'Bearer token-value', error: new Error('serial-number') }), {
+      schema_version: 1, code, at: '2026-11-01T12:00:00.000Z', plan_id: 'fnv1a-1234abcd',
+    });
+  }
+  assert.deepEqual(buildEventPayload({ code: 'STARTUP', atMs: NOW }), {
+    schema_version: 1, code: 'STARTUP', at: '2026-11-01T12:00:00.000Z', plan_id: null });
+  assert.equal(buildEventPayload({ code: 'STARTUP', atMs: NOW, planId: 'home-id' }).plan_id, null);
+  for (const code of ['Bearer token-value', 'toString', 'constructor', null, {}]) {
+    assert.throws(() => buildEventPayload({ code, atMs: NOW }), /event code/i);
+  }
+  for (const atMs of [NaN, -1, 'token-value', 9e15]) {
+    assert.throws(() => buildEventPayload({ code: 'STARTUP', atMs }), /time/i);
+  }
+});
