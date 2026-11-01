@@ -103,7 +103,8 @@ if (!rt || rt.booted || !rt.started || msg.requestId !== rt.bootId || msg.genera
     !['a', 'b'].includes(msg.slot) || msg.filename !== rt.prefix + '-' + msg.slot + '.json' ||
     rt.bootReads[msg.slot]) return null;
 const missing = msg.error?.code === 'ENOENT';
-rt.bootReads[msg.slot] = sessionLedger.decodeSessionSlot(missing ? null : msg.error ? '' : msg.payload, msg.slot);
+const raw = missing ? null : !msg.error && Buffer.isBuffer(msg.payload) ? msg.payload.toString('utf8') : '';
+rt.bootReads[msg.slot] = sessionLedger.decodeSessionSlot(raw, msg.slot);
 if (msg.error && !missing) rt.bootReadFailed = true;
 if (!rt.bootReads.a || !rt.bootReads.b) { flow.set('essShadow', rt); return null; }
 const selected = sessionLedger.selectLatestSessionSlot(rt.bootReads.a, rt.bootReads.b);
@@ -209,8 +210,9 @@ const io = rt?.io;
 if (!io || io.generation !== rt.generation || msg.generation !== rt.generation ||
     msg.requestId !== io.id || msg.filename !== io.filename ||
     io.filename !== rt.config.config.sessionFilePrefix + '-' + io.slot + '.json') return null;
-const decoded = sessionLedger.decodeSessionSlot(msg.payload, io.slot);
-const exact = !msg.error && msg.payload === io.bytes && decoded.kind === 'valid' &&
+const exactBytes = !msg.error && Buffer.isBuffer(msg.payload) && msg.payload.equals(Buffer.from(io.bytes, 'utf8'));
+const decoded = exactBytes ? sessionLedger.decodeSessionSlot(msg.payload.toString('utf8'), io.slot) : null;
+const exact = exactBytes && decoded.kind === 'valid' &&
   sessionLedger.encodeSessionRecord(decoded.record) === io.bytes;
 rt.io = null;
 if (exact) rt.ledger = { ready: true, record: decoded.record, slot: io.slot };
@@ -323,7 +325,7 @@ export function buildEssShadowFlow() {
     [['shadow-config']]);
   }
   fn('shadow-ledger-start', 'Read both session slots', ledgerStart, [['shadow-ledger-read']]);
-  const reader = { filename: 'filename', filenameType: 'msg', format: 'utf8', encoding: 'utf8',
+  const reader = { filename: 'filename', filenameType: 'msg', format: '', encoding: 'none',
     chunk: false, sendError: true, allProps: true };
   add('shadow-ledger-read', 'file in', 'Read boot slots', [['shadow-ledger-collect']], reader);
   fn('shadow-ledger-collect', 'Validate newest slot before boot completion', embed('session-ledger') + ledgerCollect,

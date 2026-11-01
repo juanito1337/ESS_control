@@ -13,6 +13,15 @@ const NOW = Date.parse('2026-11-01T22:00:00Z');
 const DEADLINE = Date.parse('2026-11-02T06:00:00Z');
 const PREFIX = '/data/home/nodered/.node-red/ess-shadow-session';
 const plain = value => value == null ? value : JSON.parse(JSON.stringify(value));
+const cloneEnvelope = value => Buffer.isBuffer(value) ? Buffer.from(value) : Array.isArray(value)
+  ? value.map(cloneEnvelope) : value && typeof value === 'object'
+    ? Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, cloneEnvelope(entry)])) : value;
+// Model only the Core file-in boundary: its iconv-lite UTF-8 decoder strips a BOM.
+// Binary file-in returns the original bytes, with no text normalization.
+const filePayload = (id, bytes) => byId.get(id).format === 'utf8'
+  ? bytes.toString('utf8').replace(/^\uFEFF/, '') : Buffer.from(bytes);
+const readback = write => ({ ...write,
+  payload: filePayload('shadow-ledger-readback', Buffer.from(write.payload, 'utf8')) });
 const validConfig = () => validateShadowConfig({ evPhases: 3, evPhaseIndexes: [0, 1, 2],
   gridConnectionLimitKw: 22, gridReserveKw: 3,
   gridPhaseLimitA: [32, 32, 32], gridPhaseReserveA: [5, 5, 5] });
@@ -34,7 +43,7 @@ function harness() {
       const node = byId.get(id);
       assert.equal(node?.type, 'function', `Missing executable ${id}`);
       return plain(new vm.Script(`(function () {\n${node[field]}\n})()`).runInNewContext({
-        msg: plain(message),
+        msg: cloneEnvelope(message), Buffer,
         flow: { get: key => values.get(key), set: (key, value) => values.set(key, value) },
         Date: class extends Date { static now() { return now; } },
         node: { status() {} },
@@ -52,7 +61,8 @@ function configured() {
 function boot(h, a = JSON.stringify(record()), b = null) {
   const requests = h.run('shadow-ledger-start')[0];
   const response = (request, payload) => payload === null
-    ? { ...request, error: { code: 'ENOENT' } } : { ...request, payload };
+    ? { ...request, error: { code: 'ENOENT' } }
+    : { ...request, payload: filePayload('shadow-ledger-read', Buffer.from(payload, 'utf8')) };
   assert.equal(h.run('shadow-ledger-collect', response(requests[0], a)), null);
   return h.run('shadow-ledger-collect', response(requests[1], b));
 }
@@ -194,7 +204,8 @@ test('no plan, status, discovery or online availability precedes both ledger boo
   assert.deepEqual(requests.map(r => r.filename), [`${PREFIX}-a.json`, `${PREFIX}-b.json`]);
   assert.equal(h.run('shadow-planner', { event: { type: 'TICK' } }), null);
   assert.equal(h.run('shadow-publish', { kind: 'BOOT' }), null);
-  assert.equal(h.run('shadow-ledger-collect', { ...requests[0], payload: JSON.stringify(record()) }), null);
+  assert.equal(h.run('shadow-ledger-collect', { ...requests[0],
+    payload: filePayload('shadow-ledger-read', Buffer.from(JSON.stringify(record()), 'utf8')) }), null);
   assert.equal(h.runtime.booted, false);
   assert.equal(h.run('shadow-planner', { event: { type: 'PLAN_TICK' } }), null);
   const done = h.run('shadow-ledger-collect', { ...requests[1], error: { code: 'ENOENT' } });
@@ -234,7 +245,8 @@ test('unreadable storage fails closed even when the other slot is valid', () => 
   const h = configured();
   const requests = h.run('shadow-ledger-start')[0];
   h.run('shadow-ledger-collect', { ...requests[0], error: { code: 'EACCES', message: 'secret' } });
-  h.run('shadow-ledger-collect', { ...requests[1], payload: JSON.stringify(record()) });
+  h.run('shadow-ledger-collect', { ...requests[1],
+    payload: filePayload('shadow-ledger-read', Buffer.from(JSON.stringify(record()), 'utf8')) });
   assert.equal(h.runtime.ledger.ready, false);
 });
 
@@ -247,13 +259,13 @@ test('a changed record becomes current only after byte-exact inactive-slot readb
   assert.equal(JSON.parse(write.payload).deliveredKwh, 3);
   assert.equal(h.runtime.ledger.record.deliveredKwh, 2);
   assert.equal(h.runtime.ledger.slot, 'a');
-  assert.equal(h.run('shadow-ledger-verify', { ...write, requestId: 'wrong' }), null);
+  assert.equal(h.run('shadow-ledger-verify', { ...readback(write), requestId: 'wrong' }), null);
   assert.equal(h.runtime.ledger.record.deliveredKwh, 2);
-  const saved = h.run('shadow-ledger-verify', write);
+  const saved = h.run('shadow-ledger-verify', readback(write));
   assert.equal(h.runtime.ledger.record.deliveredKwh, 3);
   assert.equal(h.runtime.ledger.slot, 'b');
   assert.equal(h.runtime.io, null);
-  assert.equal(h.run('shadow-ledger-verify', write), null);
+  assert.equal(h.run('shadow-ledger-verify', readback(write)), null);
   const plan = payloads(publish(h, h.run('shadow-planner', saved))).find(m => m.topic.endsWith('/plan'));
   assert.equal(plan.payload.delivered_kwh, 3);
   assert.equal(plan.payload.status, 'PLAN_VALID');
@@ -263,7 +275,7 @@ test('readback mismatch never acknowledges or overwrites the last accepted recor
   const h = ready();
   samples(h, 3);
   const write = h.run('shadow-planner', { event: { type: 'TICK' } })[0];
-  const failed = h.run('shadow-ledger-verify', { ...write, payload: `${write.payload}\n` });
+  const failed = h.run('shadow-ledger-verify', readback({ ...write, payload: `${write.payload}\n` }));
   assert.equal(h.runtime.ledger.ready, false);
   assert.equal(h.runtime.ledger.record.deliveredKwh, 2);
   assert.equal(h.runtime.io, null);
@@ -281,7 +293,7 @@ test('new ledgers persist their first observation and serialize concurrent chang
   assert.equal(h.runtime.ledger.record, null);
   samples(h, 3);
   assert.equal(h.run('shadow-planner', { event: { type: 'TICK' } })[0], null);
-  h.run('shadow-ledger-verify', first);
+  h.run('shadow-ledger-verify', readback(first));
   const next = h.run('shadow-planner', { event: { type: 'LEDGER_SAVED' } })[0];
   assert.equal(next.filename, `${PREFIX}-b.json`);
   assert.equal(JSON.parse(next.payload).deliveredKwh, 3);
@@ -307,7 +319,8 @@ test('configuration generations reject stale boot, write and HTTP callbacks', ()
   h.run('shadow-config', { topic: 'TICK' });
   const current = h.run('shadow-ledger-start')[0];
   assert.notEqual(current[0].generation, oldReads[0].generation);
-  assert.equal(h.run('shadow-ledger-collect', { ...oldReads[0], payload: JSON.stringify(record()) }), null);
+  assert.equal(h.run('shadow-ledger-collect', { ...oldReads[0],
+    payload: filePayload('shadow-ledger-read', Buffer.from(JSON.stringify(record()), 'utf8')) }), null);
   assert.equal(h.run('shadow-tibber-response', { ...oldRequest, statusCode: 200, payload: priceBody() }), null);
   assert.equal(h.runtime.booted, false);
   assert.deepEqual(plain(h.runtime.bootReads), {});
@@ -349,7 +362,7 @@ test('only matching file and HTTP Catch failures can invalidate a current transa
   assert.equal(JSON.stringify(failed).includes('secret'), false);
   assert.equal(h.runtime.io, null);
   assert.equal(h.runtime.ledger.ready, false);
-  assert.equal(h.run('shadow-ledger-verify', write), null);
+  assert.equal(h.run('shadow-ledger-verify', readback(write)), null);
 });
 
 test('publish guard permits only Task-5 topics with exact retention and expiry policy', () => {
@@ -404,7 +417,7 @@ test('window rollover waits for coherent sample timestamps without poisoning the
   assert.equal(JSON.parse(write.payload).windowId, '2026-11-03@07:00[Europe/Berlin]');
   assert.equal(JSON.parse(write.payload).deliveredKwh, 0);
   assert.equal(h.runtime.ledger.record.windowId, '2026-11-02@07:00[Europe/Berlin]');
-  h.run('shadow-ledger-verify', write);
+  h.run('shadow-ledger-verify', readback(write));
   assert.equal(h.runtime.ledger.record.windowId, '2026-11-03@07:00[Europe/Berlin]');
 });
 
@@ -421,7 +434,7 @@ test('a latched ledger failure cannot leave a usable cycle or schedule in an inv
   const h = ready();
   samples(h, 3);
   const write = h.run('shadow-planner', { event: { type: 'TICK' } })[0];
-  h.run('shadow-ledger-verify', { ...write, payload: 'mismatch' });
+  h.run('shadow-ledger-verify', readback({ ...write, payload: 'mismatch' }));
   samples(h, 2);
   const output = payloads(publish(h, h.run('shadow-planner', { event: { type: 'TICK' } })));
   const plan = output[0].payload;
@@ -430,4 +443,24 @@ test('a latched ledger failure cannot leave a usable cycle or schedule in an inv
   assert.equal(plan.planned_kwh, null);
   assert.equal(plan.next_start, null);
   assert.equal(plan.next_end, null);
+});
+
+test('BOM-prefixed readback bytes cannot acknowledge a session record', () => {
+  const h = ready();
+  samples(h, 3);
+  const write = h.run('shadow-planner', { event: { type: 'TICK' } })[0];
+  const bomBytes = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(write.payload, 'utf8')]);
+  const failed = h.run('shadow-ledger-verify', { ...write,
+    payload: filePayload('shadow-ledger-readback', bomBytes) });
+  assert.equal(h.runtime.ledger.ready, false);
+  assert.equal(h.runtime.ledger.record.deliveredKwh, 2);
+  assert.equal(h.runtime.ledger.slot, 'a');
+  assert.equal(failed.event.type, 'TICK');
+});
+
+test('boot file reads preserve BOM bytes and reject BOM-prefixed records', () => {
+  const h = configured();
+  boot(h, `\uFEFF${JSON.stringify(record())}`, null);
+  assert.equal(h.runtime.ledger.ready, false);
+  assert.equal(h.runtime.ledger.record, null);
 });
