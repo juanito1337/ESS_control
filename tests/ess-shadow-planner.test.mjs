@@ -384,3 +384,47 @@ test('sparse tariff intervals return an invalid plan without throwing', () => {
     assert.deepEqual(plan.cycles, []);
   }
 });
+
+// Catch target subtraction residue creating a zero-duration positive-energy cycle.
+test('target-scale floating residue is satisfied without a ghost charging cycle', () => {
+  const plan = buildShadowPlan(scenario({ deliveredKwh: 9.999999999999998 }));
+  assert.deepEqual(plan.cycles, []);
+  assert.equal(plan.status, 'PLAN_VALID');
+  assert.equal(plan.reason, 'EV_TARGET_SATISFIED');
+  assert.equal(plan.remainingKwh, 0);
+  assert.equal(plan.plannedKwh, 0);
+  assert.equal(plan.missingKwh, 0);
+  assert.equal(plan.totalCostEur, 0);
+});
+
+test('energy too small for a positive timestamp duration remains an unplanned deficit', () => {
+  const plan = buildShadowPlan(scenario({ deliveredKwh: 10 - 1e-10 }));
+  assert.ok(plan.remainingKwh > 0);
+  assert.deepEqual(plan.cycles, []);
+  assert.equal(plan.plannedKwh, 0);
+  assert.equal(plan.missingKwh, plan.remainingKwh);
+  assert.equal(plan.totalCostEur, 0);
+});
+
+test('small representable energy remains accounted at the exact price cap', () => {
+  const plan = buildShadowPlan(scenario({ deliveredKwh: 9.999999,
+    prices: [0.30 + Number.EPSILON, 0.30, 0.4] }));
+  assert.equal(plan.cycles.length, 1);
+  assert.equal(plan.cycles[0].startMs, NOW + HOUR);
+  assert.ok(plan.cycles[0].endMs > plan.cycles[0].startMs);
+  assert.equal(plan.cycles[0].energyKwh, plan.remainingKwh);
+  assert.equal(plan.totalCostEur, plan.remainingKwh * 0.30);
+  assert.equal(plan.missingKwh, 0);
+});
+
+test('disconnected meter reset retains absent EV display against the durable old baseline', () => {
+  const input = scenario({ status: 0 });
+  input.session.lastSessionEnergyKwh = 4;
+  input.session.deliveredKwh = 4;
+  const plan = buildShadowPlan(input);
+  assert.equal(plan.status, 'PLAN_VALID');
+  assert.equal(plan.reason, 'EV_ABSENT');
+  assert.equal(plan.targetKwh, null);
+  assert.equal(plan.deliveredKwh, null);
+  assert.deepEqual(plan.cycles, []);
+});

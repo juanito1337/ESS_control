@@ -124,7 +124,8 @@ Alle Veröffentlichungen verwenden QoS 1. Die elf Discovery-Konfigurationen unte
 `homeassistant/.../config` sind retained. `ess_control/cerbo/availability` ist
 retained: `online` nach erfolgreichem Boot, `offline` als Broker-LWT bei
 Verbindungsverlust und als Close-Nachricht beim regulären Verbindungsende.
-Status (alle 10 Sekunden), Plan (bei Änderung und spätestens alle 60 Sekunden)
+Status (alle 10 Sekunden), Plan (bei Änderung, vor Ablauf der zuletzt
+veröffentlichten Gültigkeit und spätestens alle 60 Sekunden)
 und Events sind **nicht retained**. Ein alter Plan darf nach einem Neustart nicht
 als aktuelle Entscheidung erscheinen. Discovery bleibt beim Broker erhalten;
 Status-Entitäten laufen nach 30 Sekunden, Zukunftszyklen nach 180 Sekunden ohne
@@ -305,6 +306,24 @@ erneutes Anstecken vor derselben Deadline erzeugt kein zweites Ziel. Erst ab
 Beginn der Beobachtung erfassbare Energie nicht mit unbekannter Vorgeschichte
 verwechseln. Bei einem natürlichen Replug/Neustart prüfen, dass die Bilanz
 erhalten bleibt. Das Ledger über Deployments hinweg nicht löschen.
+
+Dieses noch nicht deployte Release verwendet für die lokalen Session-Slots
+**Schema 2**. Es speichert zusätzlich den ermittelten Sessionbeginn und die
+beobachtete Trennungszeit. Schema 1 und unbekannte Versionen werden ohne
+automatische Migration als ungültig behandelt: Ohne diese Zeitinformationen
+lässt sich ein Sitzungswechsel nicht sicher rekonstruieren. Vorhandene alte
+Test-Slots sichern und die Bilanz klären; sie nicht zum Erzwingen eines gültigen
+Plans löschen oder umschreiben. Die MQTT-Anzeigeschemas bleiben bei Version 1.
+
+Status, Session-Energie und Session-Zeit müssen gemeinsam erneuert sein, bevor
+eine Verbindungsänderung übernommen wird. Ein noch uneindeutiger Replug bleibt
+vorübergehend `PLAN_INVALID`; passende neue Messwerte können ihn auflösen.
+Ein bestätigter neuer Sessionbeginn nach der beobachteten Trennung zählt den
+ersten Zählerstand ab null, auch wenn bereits Energie geladen wurde. Für die
+sekundengenaue Session-Zeit gilt höchstens eine Sekunde Abweichung vom festen
+Sessionbeginn; überlappt diese Unsicherheit die Trennungszeit, bleibt der
+Replug uneindeutig. Ein Reset ohne beobachtete Trennung oder ein nicht erklärbarer
+Sessionbeginn bleibt fail-closed und erfordert Klärung der Bilanz.
 
 Jeder Zyklus verwendet ausschließlich Netzenergie bis einschließlich
 0,30 EUR/kWh. Der billigste passende Preis wird zuerst gewählt, gleiche Preise

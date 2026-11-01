@@ -12,8 +12,9 @@ const observation = (overrides = {}) => ({
   observedAtMs: 2_000_000, ...overrides,
 });
 const record = (overrides = {}) => ({
-  schemaVersion: 1, sequence: 1, windowId: '2026-11-03@07:00[Europe/Berlin]',
+  schemaVersion: 2, sequence: 1, windowId: '2026-11-03@07:00[Europe/Berlin]',
   deadlineMs: 100_000_000, deliveredKwh: 0, lastSessionEnergyKwh: 0,
+  lastSessionStartMs: 2_000_000, disconnectedAtMs: null,
   connected: true, updatedAtMs: 2_000_000, ...overrides,
 });
 
@@ -23,16 +24,18 @@ test('replug in the same mobility window preserves delivered energy', () => {
   const initial = createSessionRecord(observation()).record;
   const afterFour = advanceSessionRecord(initial, observation({ sessionEnergyKwh: 4 })).record;
   const unplugged = advanceSessionRecord(afterFour, observation({ connected: false, sessionEnergyKwh: 4 })).record;
-  const replugged = advanceSessionRecord(unplugged, observation()).record;
+  const replugged = advanceSessionRecord(unplugged, observation({ observedAtMs: 2_005_000 })).record;
   assert.equal(replugged.deliveredKwh, 4);
   assert.equal(replugged.lastSessionEnergyKwh, 0);
-  assert.equal(advanceSessionRecord(replugged, observation({ sessionEnergyKwh: 0.25 })).record.deliveredKwh, 4.25);
+  assert.equal(advanceSessionRecord(replugged, observation({ sessionEnergyKwh: 0.25,
+    observedAtMs: 2_006_000, sessionTimeSeconds: 1 })).record.deliveredKwh, 4.25);
 });
 
 test('first boot counts energy from a session starting inside the window', () => {
   const result = createSessionRecord(observation({ sessionEnergyKwh: 3.5, sessionTimeSeconds: 500 }));
   assert.equal(result.code, 'SESSION_CREATED');
-  assert.deepEqual(result.record, record({ deliveredKwh: 3.5, lastSessionEnergyKwh: 3.5 }));
+  assert.deepEqual(result.record, record({ deliveredKwh: 3.5, lastSessionEnergyKwh: 3.5,
+    lastSessionStartMs: 1_500_000 }));
 });
 
 test('first boot fails closed when session energy spans the window boundary', () => {
@@ -75,7 +78,8 @@ test('energy regression while still connected fails closed', () => {
 test('disconnect energy reset preserves total and subsequent positive delta is counted', () => {
   const unplugged = advanceSessionRecord(record({ deliveredKwh: 4, lastSessionEnergyKwh: 4 }), observation({ connected: false })).record;
   assert.equal(unplugged.deliveredKwh, 4);
-  const replugged = advanceSessionRecord(unplugged, observation({ sessionEnergyKwh: 0.125 })).record;
+  const replugged = advanceSessionRecord(unplugged, observation({ sessionEnergyKwh: 0.125,
+    observedAtMs: 2_005_000 })).record;
   assert.equal(replugged.deliveredKwh, 4.125);
 });
 
@@ -126,7 +130,7 @@ test('inconsistent or backward window transitions fail closed', () => {
 });
 
 test('invalid durable records, sequence overflow, and energy overflow fail closed', () => {
-  for (const previous of [null, {}, record({ sequence: 0 }), record({ schemaVersion: 2 }),
+  for (const previous of [null, {}, record({ sequence: 0 }), record({ schemaVersion: 1 }),
     record({ deliveredKwh: -1 }), record({ lastSessionEnergyKwh: NaN })]) {
     assert.equal(advanceSessionRecord(previous, observation()).ok, false);
     assert.throws(() => encodeSessionRecord(previous));
@@ -191,7 +195,7 @@ test('encoded records survive exact UTF-8 roundtrip and property-order differenc
 });
 
 test('slots reject structurally corrupt or unsupported records', () => {
-  for (const value of [null, [], record({ schemaVersion: 2 }), record({ sequence: 1.5 }),
+  for (const value of [null, [], record({ schemaVersion: 1 }), record({ sequence: 1.5 }),
     record({ sequence: Number.MAX_SAFE_INTEGER + 1 }), record({ connected: 'true' }),
     record({ deadlineMs: 0 }), record({ updatedAtMs: -1 }), record({ windowId: '' }),
     record({ deliveredKwh: -1 }), record({ lastSessionEnergyKwh: null }), { ...record(), extra: true }]) {
@@ -206,4 +210,74 @@ test('slot choice alternates and invalid slot identities are rejected', () => {
   assert.equal(nextSessionSlot('a'), 'b');
   assert.equal(nextSessionSlot('b'), 'a');
   assert.throws(() => nextSessionSlot('c'));
+});
+
+// Catch counting only the delta from the previous connection's meter.
+test('confirmed nonzero reconnect counts its first meter from zero after restart', () => {
+  const first = createSessionRecord(observation({ sessionEnergyKwh: 4, sessionTimeSeconds: 500 })).record;
+  const disconnected = advanceSessionRecord(first, observation({ connected: false,
+    sessionEnergyKwh: 4, sessionTimeSeconds: 600, observedAtMs: 2_100_000 })).record;
+  const restored = decodeSessionSlot(encodeSessionRecord(disconnected), 'a').record;
+  const result = advanceSessionRecord(restored, observation({ sessionEnergyKwh: 0.125,
+    sessionTimeSeconds: 120, observedAtMs: 2_400_000 }));
+  assert.equal(result.ok, true);
+  assert.equal(result.record.deliveredKwh, 4.125);
+  assert.equal(result.record.lastSessionEnergyKwh, 0.125);
+});
+
+test('reconnect with a session predating the disconnect stays ambiguous after restart', () => {
+  const first = createSessionRecord(observation({ sessionEnergyKwh: 4, sessionTimeSeconds: 500 })).record;
+  const disconnected = advanceSessionRecord(first, observation({ connected: false,
+    sessionEnergyKwh: 4, sessionTimeSeconds: 600, observedAtMs: 2_100_000 })).record;
+  const restored = decodeSessionSlot(encodeSessionRecord(disconnected), 'b').record;
+  for (const sessionEnergyKwh of [0.125, 4, 4.125]) {
+    const result = advanceSessionRecord(restored, observation({ sessionEnergyKwh,
+      sessionTimeSeconds: 900, observedAtMs: 2_400_000 }));
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 'SESSION_BASELINE_AMBIGUOUS');
+    assert.equal(result.record, undefined);
+  }
+});
+
+test('connected restart accepts continuation but rejects an unobserved session boundary', () => {
+  const first = createSessionRecord(observation({ sessionEnergyKwh: 4, sessionTimeSeconds: 500 })).record;
+  const restored = decodeSessionSlot(encodeSessionRecord(first), 'a').record;
+  const continued = advanceSessionRecord(restored, observation({ sessionEnergyKwh: 4.125,
+    sessionTimeSeconds: 900, observedAtMs: 2_400_000 }));
+  assert.equal(continued.record.deliveredKwh, 4.125);
+  const ambiguous = advanceSessionRecord(restored, observation({ sessionEnergyKwh: 4.125,
+    sessionTimeSeconds: 120, observedAtMs: 2_400_000 }));
+  assert.equal(ambiguous.ok, false);
+  assert.equal(ambiguous.code, 'SESSION_BASELINE_AMBIGUOUS');
+});
+
+test('reconnect whose inferred start overlaps the disconnect clock precision is ambiguous', () => {
+  const first = createSessionRecord(observation({ sessionEnergyKwh: 4, sessionTimeSeconds: 500 })).record;
+  const disconnected = advanceSessionRecord(first, observation({ connected: false,
+    sessionEnergyKwh: 4, sessionTimeSeconds: 600, observedAtMs: 2_100_000 })).record;
+  for (const observedAtMs of [2_220_000, 2_220_500, 2_221_000]) {
+    const result = advanceSessionRecord(disconnected, observation({ sessionEnergyKwh: 0.125,
+      sessionTimeSeconds: 120, observedAtMs }));
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 'SESSION_BASELINE_AMBIGUOUS');
+  }
+});
+
+test('schema v2 preserves session identity and rejects identity-free v1 records', () => {
+  const first = createSessionRecord(observation({ sessionEnergyKwh: 4, sessionTimeSeconds: 500 })).record;
+  const disconnected = advanceSessionRecord(first, observation({ connected: false,
+    sessionEnergyKwh: 4, sessionTimeSeconds: 600, observedAtMs: 2_100_000 })).record;
+  const restored = decodeSessionSlot(encodeSessionRecord(disconnected), 'a').record;
+  assert.equal(restored.schemaVersion, 2);
+  assert.equal(restored.lastSessionStartMs, 1_500_000);
+  assert.equal(restored.disconnectedAtMs, 2_100_000);
+  const { lastSessionStartMs, disconnectedAtMs, ...legacy } = restored;
+  legacy.schemaVersion = 1;
+  assert.equal(decodeSessionSlot(JSON.stringify(legacy), 'b').kind, 'invalid');
+  assert.throws(() => encodeSessionRecord({ ...restored, lastSessionStartMs: NaN }));
+  for (const invalid of [{ ...restored, lastSessionStartMs: 'invalid' },
+    { ...restored, disconnectedAtMs: null }, { ...first, lastSessionStartMs: null },
+    { ...restored, disconnectedAtMs: restored.updatedAtMs + 1 }]) {
+    assert.equal(decodeSessionSlot(JSON.stringify(invalid), 'b').kind, 'invalid');
+  }
 });

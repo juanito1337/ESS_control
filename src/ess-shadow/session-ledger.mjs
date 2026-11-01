@@ -1,18 +1,30 @@
+// Pre-deployment schema v2 is intentionally incompatible with v1: an old meter
+// without session identity cannot be safely migrated. Decode it as invalid.
 const RECORD_KEYS = ['schemaVersion', 'sequence', 'windowId', 'deadlineMs',
-  'deliveredKwh', 'lastSessionEnergyKwh', 'connected', 'updatedAtMs'];
+  'deliveredKwh', 'lastSessionEnergyKwh', 'lastSessionStartMs', 'disconnectedAtMs', 'connected', 'updatedAtMs'];
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const energy = value => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 const timestamp = value => Number.isSafeInteger(value) && value >= 0;
 const identity = value => typeof value === 'string' && value.length > 0;
 const zero = value => value === 0 ? 0 : value;
+// Session time is reported in seconds. Keep one fixed anchor; never accumulate drift.
+const SESSION_CLOCK_SLOP_MS = 1000;
+const finite = value => typeof value === 'number' && Number.isFinite(value);
+const timeSampleAt = observation => observation.sessionTimeObservedAtMs ?? observation.observedAtMs;
+const connectionAt = observation => observation.connectionObservedAtMs ?? observation.observedAtMs;
+const sessionStart = observation => timeSampleAt(observation) - observation.sessionTimeSeconds * 1000;
 
 function validRecord(record) {
   return object(record) && Object.keys(record).length === RECORD_KEYS.length &&
     RECORD_KEYS.every(key => Object.hasOwn(record, key)) &&
-    record.schemaVersion === 1 && Number.isSafeInteger(record.sequence) && record.sequence >= 1 &&
+    record.schemaVersion === 2 && Number.isSafeInteger(record.sequence) && record.sequence >= 1 &&
     identity(record.windowId) && timestamp(record.deadlineMs) && timestamp(record.updatedAtMs) &&
     record.updatedAtMs < record.deadlineMs && typeof record.connected === 'boolean' &&
-    energy(record.deliveredKwh) && energy(record.lastSessionEnergyKwh);
+    energy(record.deliveredKwh) && energy(record.lastSessionEnergyKwh) &&
+    (record.lastSessionStartMs === null ? !record.connected :
+      finite(record.lastSessionStartMs) && record.lastSessionStartMs <= record.updatedAtMs) &&
+    (record.connected ? record.disconnectedAtMs === null :
+      timestamp(record.disconnectedAtMs) && record.disconnectedAtMs <= record.updatedAtMs);
 }
 
 function validObservation(observation) {
@@ -21,7 +33,9 @@ function validObservation(observation) {
     timestamp(observation.observedAtMs) && observation.windowStartMs <= observation.observedAtMs &&
     observation.observedAtMs < observation.deadlineMs && typeof observation.connected === 'boolean' &&
     energy(observation.sessionEnergyKwh) && energy(observation.sessionTimeSeconds) &&
-    Number.isFinite(observation.observedAtMs - observation.sessionTimeSeconds * 1000);
+    timestamp(timeSampleAt(observation)) && timeSampleAt(observation) <= observation.observedAtMs &&
+    timestamp(connectionAt(observation)) && connectionAt(observation) <= observation.observedAtMs &&
+    Number.isFinite(sessionStart(observation));
 }
 
 function canonicalRecord(record) {
@@ -32,16 +46,18 @@ function canonicalRecord(record) {
 /** First boot can count the meter only when its session belongs to this window. */
 export function createSessionRecord(observation) {
   if (!validObservation(observation)) return { ok: false, code: 'SESSION_OBSERVATION_INVALID' };
-  const sessionStartMs = observation.observedAtMs - observation.sessionTimeSeconds * 1000;
+  const sessionStartMs = sessionStart(observation);
   if (observation.connected && sessionStartMs < observation.windowStartMs && observation.sessionEnergyKwh > 0) {
     return { ok: false, code: 'SESSION_BASELINE_AMBIGUOUS' };
   }
   return {
     ok: true, code: 'SESSION_CREATED',
     record: {
-      schemaVersion: 1, sequence: 1, windowId: observation.windowId, deadlineMs: observation.deadlineMs,
+      schemaVersion: 2, sequence: 1, windowId: observation.windowId, deadlineMs: observation.deadlineMs,
       deliveredKwh: observation.connected ? zero(observation.sessionEnergyKwh) : 0,
       lastSessionEnergyKwh: zero(observation.sessionEnergyKwh), connected: observation.connected,
+      lastSessionStartMs: observation.connected ? sessionStartMs : null,
+      disconnectedAtMs: observation.connected ? null : connectionAt(observation),
       updatedAtMs: observation.observedAtMs,
     },
   };
@@ -62,19 +78,38 @@ export function advanceSessionRecord(previous, observation) {
       observation.sessionEnergyKwh < previous.lastSessionEnergyKwh) {
     return fail('SESSION_ENERGY_REGRESSION');
   }
-  const deliveredKwh = rollover ? 0 : zero(previous.deliveredKwh +
-    Math.max(0, observation.sessionEnergyKwh - previous.lastSessionEnergyKwh));
+  const startMs = sessionStart(observation);
+  const reconnect = !previous.connected && observation.connected;
+  const sameSession = previous.lastSessionStartMs !== null &&
+    Math.abs(startMs - previous.lastSessionStartMs) <= SESSION_CLOCK_SLOP_MS;
+  // A lower meter alone is never evidence of a new session. A reconnect must
+  // start after the observed disconnect and outside both clock-precision bounds.
+  if (reconnect && (startMs <= previous.disconnectedAtMs + SESSION_CLOCK_SLOP_MS ||
+      (previous.lastSessionStartMs !== null && startMs <= previous.lastSessionStartMs + SESSION_CLOCK_SLOP_MS))) {
+    return fail('SESSION_BASELINE_AMBIGUOUS');
+  }
+  if (previous.connected && observation.connected && !sameSession) return fail('SESSION_BASELINE_AMBIGUOUS');
+  const delta = reconnect ? observation.sessionEnergyKwh :
+    previous.connected ? Math.max(0, observation.sessionEnergyKwh - previous.lastSessionEnergyKwh) : 0;
+  const deliveredKwh = rollover ? 0 : zero(previous.deliveredKwh + delta);
+  // Disconnected telemetry can already contain a new meter generation. Retain
+  // the old identity/baseline until a connected observation proves the boundary.
+  const lastSessionEnergyKwh = observation.connected || rollover ? zero(observation.sessionEnergyKwh) :
+    previous.connected ? Math.max(previous.lastSessionEnergyKwh, observation.sessionEnergyKwh) : previous.lastSessionEnergyKwh;
+  const lastSessionStartMs = reconnect ? startMs : previous.lastSessionStartMs;
+  const disconnectedAtMs = observation.connected ? null :
+    previous.connected ? connectionAt(observation) : previous.disconnectedAtMs;
   if (!energy(deliveredKwh)) return fail('SESSION_ENERGY_INVALID');
   const changed = rollover || observation.connected !== previous.connected ||
-    observation.sessionEnergyKwh !== previous.lastSessionEnergyKwh || deliveredKwh !== previous.deliveredKwh;
+    lastSessionEnergyKwh !== previous.lastSessionEnergyKwh || deliveredKwh !== previous.deliveredKwh;
   if (!changed) return { ok: true, code: 'SESSION_UNCHANGED', record: canonicalRecord(previous), changed: false };
   if (previous.sequence === Number.MAX_SAFE_INTEGER) return fail('SESSION_SEQUENCE_OVERFLOW');
   return {
     ok: true, code: 'SESSION_ADVANCED', changed: true,
     record: {
-      schemaVersion: 1, sequence: previous.sequence + 1,
+      schemaVersion: 2, sequence: previous.sequence + 1,
       windowId: observation.windowId, deadlineMs: observation.deadlineMs, deliveredKwh,
-      lastSessionEnergyKwh: zero(observation.sessionEnergyKwh), connected: observation.connected,
+      lastSessionEnergyKwh, lastSessionStartMs, disconnectedAtMs, connected: observation.connected,
       updatedAtMs: observation.observedAtMs,
     },
   };

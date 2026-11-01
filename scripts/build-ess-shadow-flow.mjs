@@ -52,8 +52,10 @@ let rt = flow.get('essShadow');
 if (!rt) {
   rt = { generation: flow.get('essShadowGeneration') || 0, serial: 0,
     started: false, booted: false, announced: false, bootReads: {}, samples: {},
+    sampleSerial: 0, sessionCohort: {}, sessionPending: false,
     ledger: { ready: false, record: null, slot: null }, io: null, httpPending: null,
-    tariff: null, view: null, lastPlanId: null, prefix: null };
+    tariff: null, view: null, lastPlanId: null,
+    lastPlanPublishedAtMs: null, lastPlanValidUntilMs: null, prefix: null };
 }
 rt.config = config.validateShadowConfig({
   evPhases: local.EV_PHASES, evPhaseIndexes: local.EV_PHASE_INDEXES,
@@ -75,7 +77,8 @@ if (!rt || !event) return null;
 if (event.type === 'SAMPLE') {
   if (!${JSON.stringify(inputs.map(([key]) => key))}.includes(event.key)) return null;
   rt.samples[event.key] = { value: typeof event.value === 'number' && Number.isFinite(event.value) ? event.value : null,
-    observedAtMs: Number.isSafeInteger(event.observedAtMs) ? event.observedAtMs : Date.now() };
+    observedAtMs: Number.isSafeInteger(event.observedAtMs) ? event.observedAtMs : Date.now(),
+    revision: ++rt.sampleSerial };
   flow.set('essShadow', rt);
 } else if (!['BOOT', 'TICK', 'PLAN_TICK', 'POLL'].includes(event.type)) return null;
 // Any first input also recovers after a config-only deploy without a restarted Inject.
@@ -154,20 +157,39 @@ const snapshot = telemetry.normalizeTelemetry(rt.samples, nowMs, rt.config.confi
 if (rt.prefix !== rt.config.config.sessionFilePrefix) { rt.ledger.ready = false; rt.io = null; }
 let write = null;
 if (rt.ledger.ready && snapshot.ok && !rt.io) {
-  // Samples may still belong to the prior window for up to the telemetry age bound.
-  const observation = { ...timeGrid.nextMobilityWindow(snapshot.observedAtMs), observedAtMs: snapshot.observedAtMs,
-    connected: snapshot.evcs.connected, sessionEnergyKwh: snapshot.evcs.sessionEnergyKwh,
-    sessionTimeSeconds: snapshot.evcs.sessionTimeSeconds };
-  const candidate = rt.ledger.record ? sessionLedger.advanceSessionRecord(rt.ledger.record, observation)
-    : sessionLedger.createSessionRecord(observation);
-  if (!candidate.ok) rt.ledger.ready = false;
-  else if (!rt.ledger.record || candidate.changed) {
-    const slot = sessionLedger.nextSessionSlot(rt.ledger.slot);
-    rt.io = { id: rt.generation + ':' + (++rt.serial), generation: rt.generation,
-      slot, record: candidate.record, bytes: sessionLedger.encodeSessionRecord(candidate.record),
-      filename: rt.prefix + '-' + slot + '.json' };
-    write = { filename: rt.io.filename, payload: rt.io.bytes,
-      requestId: rt.io.id, generation: rt.generation };
+  // Independent input messages are not an atomic session observation. Consume
+  // a cohort only after all three inputs refreshed; retain it outside ledger so
+  // an exact readback cannot erase samples/pending transitions received during I/O.
+  const keys = ['evStatus', 'evSessionEnergy', 'evSessionTime'];
+  const complete = keys.every(key => rt.samples[key].revision > (rt.sessionCohort[key] || 0));
+  rt.sessionPending = keys.some(key => rt.samples[key].revision !== rt.sessionCohort[key]);
+  const observedAtMs = Math.max(...keys.map(key => rt.samples[key].observedAtMs));
+  const sampleWindow = timeGrid.nextMobilityWindow(snapshot.observedAtMs);
+  if (complete && observedAtMs < sampleWindow.deadlineMs) {
+    const observation = { ...sampleWindow, observedAtMs,
+      sessionTimeObservedAtMs: rt.samples.evSessionTime.observedAtMs,
+      connectionObservedAtMs: rt.samples.evStatus.observedAtMs,
+      connected: snapshot.evcs.connected, sessionEnergyKwh: snapshot.evcs.sessionEnergyKwh,
+      sessionTimeSeconds: snapshot.evcs.sessionTimeSeconds };
+    const candidate = rt.ledger.record ? sessionLedger.advanceSessionRecord(rt.ledger.record, observation)
+      : sessionLedger.createSessionRecord(observation);
+    // A reconnect may still carry the old session's meter/time. Keep it unusable
+    // but retry with later samples; a continuous-session regression still latches.
+    const provisional = candidate.code === 'SESSION_BASELINE_AMBIGUOUS' &&
+      rt.ledger.record?.connected === false && observation.connected;
+    if (!candidate.ok && !provisional) rt.ledger.ready = false;
+    if (candidate.ok) {
+      rt.sessionCohort = Object.fromEntries(keys.map(key => [key, rt.samples[key].revision]));
+      rt.sessionPending = false;
+    }
+    if (candidate.ok && (!rt.ledger.record || candidate.changed)) {
+      const slot = sessionLedger.nextSessionSlot(rt.ledger.slot);
+      rt.io = { id: rt.generation + ':' + (++rt.serial), generation: rt.generation,
+        slot, record: candidate.record, bytes: sessionLedger.encodeSessionRecord(candidate.record),
+        filename: rt.prefix + '-' + slot + '.json' };
+      write = { filename: rt.io.filename, payload: rt.io.bytes,
+        requestId: rt.io.id, generation: rt.generation };
+    }
   }
 }
 let prices = rt.tariff;
@@ -180,22 +202,28 @@ if (prices) {
       nowMs >= prices.fetchedAtMs && nowMs - prices.fetchedAtMs <= rt.config.config.maxPriceAgeSeconds * 1000 };
 }
 const plan = planner.buildShadowPlan({ nowMs, config: rt.config.config, window,
-  telemetry: snapshot, tariff: prices, session: rt.ledger.ready && !rt.io ? rt.ledger.record : null });
+  telemetry: snapshot, tariff: prices, session: rt.ledger.ready && !rt.io && !rt.sessionPending ? rt.ledger.record : null });
 // Storage uncertainty dominates other invalid input: never display a usable candidate.
-if (!rt.ledger.ready || rt.io) {
+if (!rt.ledger.ready || rt.io || rt.sessionPending) {
   plan.status = 'PLAN_INVALID'; plan.reason = 'SESSION_LEDGER_INVALID';
   plan.cycles = []; plan.validUntilMs = null;
   plan.planId = planner.computePlanId(plan);
 }
 rt.view = { nowMs, plan, telemetry: snapshot, tariff: displayPrices };
 const changed = rt.lastPlanId !== plan.planId;
+// Renew one status-tick ahead of the deadline the consumer actually received.
+// The newly computed validity is not evidence that the published plan renewed.
+const renew = Number.isFinite(rt.lastPlanValidUntilMs) &&
+  nowMs + ${runtimePublishPolicy().statusEverySeconds * 1000} >= rt.lastPlanValidUntilMs;
+const periodic = rt.lastPlanPublishedAtMs === null ||
+  nowMs - rt.lastPlanPublishedAtMs >= ${runtimePublishPolicy().planEverySeconds * 1000};
 const intents = [];
 if (!rt.ledger.ready) intents.push({ kind: 'PLAN' });
 else {
   if (msg.event.type === 'BOOT') intents.push({ kind: 'BOOT' });
   if (msg.event.type === 'BROKER_CONNECTED') intents.push({ kind: 'AVAILABILITY' });
   intents.push({ kind: 'STATUS' });
-  if (changed || msg.event.type === 'PLAN_TICK') intents.push({ kind: 'PLAN' });
+  if (changed || renew || periodic || msg.event.type === 'PLAN_TICK') intents.push({ kind: 'PLAN' });
   if (changed) intents.push({ kind: 'EVENT', code: plan.status === 'PLAN_INVALID' ? 'PLAN_INVALID' : 'PLAN_CHANGED' });
 }
 rt.lastPlanId = plan.planId;
@@ -238,6 +266,8 @@ try {
   if (msg.kind === 'STATUS') send('ess_control/cerbo/status', mqttPayload.buildStatusPayload(rt.view), false);
   else if (msg.kind === 'PLAN') {
     send('ess_control/cerbo/plan', mqttPayload.buildPlanPayload(rt.view.plan), false);
+    rt.lastPlanPublishedAtMs = rt.view.nowMs;
+    rt.lastPlanValidUntilMs = rt.view.plan.validUntilMs;
     debug.push({ payload: event(rt.view.plan.status === 'PLAN_INVALID' ? 'PLAN_INVALID' : 'PLAN_CHANGED') });
   } else if (msg.kind === 'EVENT') {
     const payload = event(msg.code);

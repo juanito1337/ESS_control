@@ -63,7 +63,7 @@ function validSession(session, window, telemetry, nowMs) {
   return session.windowId === window.windowId && session.deadlineMs === window.deadlineMs &&
     session.updatedAtMs >= window.windowStartMs && session.updatedAtMs <= nowMs &&
     session.connected === telemetry.evcs.connected &&
-    session.lastSessionEnergyKwh === telemetry.evcs.sessionEnergyKwh;
+    (!session.connected || session.lastSessionEnergyKwh === telemetry.evcs.sessionEnergyKwh);
 }
 
 /** Pure price-only shadow planning. Never claims exclusive control or creates actions. */
@@ -119,6 +119,8 @@ export function buildShadowPlan(input) {
   plan.targetKwh = PRODUCT_RULES.targetKwh;
   plan.deliveredKwh = session.deliveredKwh;
   plan.remainingKwh = Math.max(0, plan.targetKwh - plan.deliveredKwh);
+  // Subtracting nearly equal target-scale values can leave one floating ULP.
+  if (plan.remainingKwh <= Number.EPSILON * plan.targetKwh) plan.remainingKwh = 0;
   plan.plannedKwh = 0;
   plan.plannedGridKwh = 0;
   plan.missingKwh = plan.remainingKwh;
@@ -149,6 +151,8 @@ export function buildShadowPlan(input) {
     const availableKwh = powerKw * (slot.endMs - slot.startMs) / HOUR_MS;
     const energyKwh = Math.min(missingKwh, availableKwh);
     const endMs = energyKwh === availableKwh ? slot.endMs : slot.startMs + energyKwh / powerKw * HOUR_MS;
+    // If the timestamp cannot represent this duration, keep its energy missing.
+    if (energyKwh <= 0 || endMs <= slot.startMs) continue;
     plan.cycles.push({ startMs: slot.startMs, endMs, priceEurPerKwh: slot.totalEurPerKwh,
       currentA, powerKw, energyKwh, costEur: energyKwh * slot.totalEurPerKwh,
       evAction: 'EV_GRID_CHEAP', energySource: 'GRID_CHEAP', essAction: 'ESS_NORMAL',
