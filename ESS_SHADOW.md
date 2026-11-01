@@ -336,6 +336,36 @@ __________. Für jede Zeile Befund und Nachweis eintragen; offene oder negative
 Befunde bedeuten keine abgeschlossene Shadow-Abnahme. Beobachtungsdaten sind
 noch vom Betreiber zu erheben.
 
+Vor der Unterschrift beide Erhaltungsnachweise abschließen:
+
+1. Nach der Beobachtung im Node-RED-Menü erneut **Export → all flows** wählen und
+   den vollständigen Export privat mit Datum speichern. Mit dem ursprünglichen
+   All-Flow-Backup aus Abschnitt 2 vergleichen: alle vorbestehenden Tabs mit ihren
+   Nodes, Verbindungen, Konfigurationen und Aktivierungszuständen müssen unverändert
+   sein. Nur der neu hinzugefügte Shadow-Tab samt seinen eigenen neuen Nodes und
+   Broker-Konfigurations-Node darf hinzukommen. Die Zuordnung über Node-IDs prüfen,
+   damit eine bloß andere Exportreihenfolge nicht als Inhaltsänderung zählt.
+   Backup-/Exportnamen und Vergleichsergebnis im Protokoll festhalten. Jede
+   Änderung an vorbestehenden Flows vor der Abnahme klären; beide Exporte bleiben
+   privat und werden nicht in Git oder öffentliche Fehlerberichte übernommen.
+2. Im selben lokalen Release-Checkout nach der Beobachtung die eingefrorenen
+   Artefakte erneut prüfen und Ausgabe mit Datum im Protokoll ablegen:
+
+   ```bash
+   sha256sum flows.json flows-cerbo-test.json
+   ```
+
+   Die Ausgabe muss erneut exakt diesen gepinnten Werten entsprechen:
+
+   ```text
+   90b617080d5f2f91d11c35a114f15eb2769e7dafdfb8f79511f363334d2762db  flows.json
+   d8e5b64aa7006feaca83ba89cf2e19fb9de8c943ffceb344d51b8d8f4911505f  flows-cerbo-test.json
+   ```
+
+   Beide Hashes mit Abschnitt 4 und der gespeicherten Vorabprüfung vergleichen.
+   Bei Abweichung keine Abnahme unterschreiben; Ursache klären und Nachweis
+   wiederholen, ohne einen geänderten Hash als neue Vergleichsbasis zu übernehmen.
+
 | Kriterium | Nachweis / bestanden / offen |
 | --- | --- |
 | Alle 13 lokalen Eingänge plausibel und aktuell, Pflichttelemetrie höchstens 30 s alt; Ausfall ergibt `PLAN_INVALID`. | __________ |
@@ -346,4 +376,6 @@ noch vom Betreiber zu erheben.
 | Neuer Tibber-Token nur im lokalen HTTP-Credential, MQTT-Credentials nur lokal; keine Geheimnisse, Home-/Service-IDs oder Rohfehler in Debug/MQTT. Adminzugang authentifiziert und nicht öffentlich. | __________ |
 | Null Hardware-Writer, null Victron-Ausgänge, null MQTT-Eingänge/Command-Topics im Shadow-Tab; Cerbo publish-only und HA/Monitoring subscribe-only. | __________ |
 | ESS-/EVCS-Einstellungen vor/nach Beobachtung unverändert durch den Shadow-Tab; vorhandene externe Regler und deren normales Verhalten dokumentiert. | __________ |
+| Vollständiger Flow-Export nach Beobachtung mit ursprünglichem All-Flow-Backup verglichen: alle vorbestehenden Tabs/Nodes/Verbindungen/Konfigurationen unverändert; nur neuer Shadow-Tab samt eigenen neuen Nodes hinzugefügt. | Vorab-Backup: __________; Abschlussexport: __________; Vergleich/Befund: __________ |
+| `sha256sum flows.json flows-cerbo-test.json` nach Beobachtung wiederholt: beide Hashes entsprechen exakt den oben gepinnten Werten und der Vorabprüfung. | Prüfdatum: __________; gespeicherte Ausgabe: __________; Vergleich/Befund: __________ |
 | Drei bis sieben Tage Beobachtung, natürliche Replug-/Restart-Ereignisse soweit aufgetreten dokumentiert; Bilanz erhalten, offene Fehler geklärt. | __________ |
