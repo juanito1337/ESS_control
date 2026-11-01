@@ -374,3 +374,13 @@ test('an exactly covered quarter-hour target has no floating-point deficit or gh
   assert.equal(plan.missingKwh, 0);
   close(plan.plannedKwh, 6.9);
 });
+
+test('sparse tariff intervals return an invalid plan without throwing', () => {
+  for (const missingIndex of [1, 0, 2]) {
+    const input = scenario();
+    delete input.tariff.intervals[missingIndex];
+    const plan = buildShadowPlan(input);
+    assert.equal(plan.status, 'PLAN_INVALID', `missing interval ${missingIndex}`);
+    assert.deepEqual(plan.cycles, []);
+  }
+});

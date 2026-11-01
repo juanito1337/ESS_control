@@ -46,6 +46,9 @@ function validTariff(tariff, nowMs, deadlineMs) {
   if (!object(tariff) || tariff.ok !== true || !timestamp(tariff.fetchedAtMs) ||
       tariff.fetchedAtMs > nowMs || ![15, 60].includes(tariff.intervalMinutes) ||
       !Array.isArray(tariff.intervals) || tariff.intervals.length === 0) return false;
+  for (let index = 0; index < tariff.intervals.length; index++) {
+    if (!Object.hasOwn(tariff.intervals, index)) return false;
+  }
   const cadence = tariff.intervalMinutes * MINUTE_MS;
   if (!tariff.intervals.every((slot, index, slots) => object(slot) &&
       timestamp(slot.startMs) && timestamp(slot.endMs) &&
