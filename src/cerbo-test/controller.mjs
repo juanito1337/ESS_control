@@ -54,7 +54,7 @@ export function createInitialState() {
   return {
     mode: 'DISARMED', reason: 'NOT_ARMED', lastNowMs: null, armExpiresAtMs: null,
     session: null, startSoc: null, latestRecord: null, latestSlot: null, pendingPersistence: null,
-    abortReason: null, testWriteIssued: false, testWriteAtMs: null,
+    abortReason: null, testWriteIssued: false, testWriteAtMs: null, targetObservedAtMs: null,
     restoreAttempts: 0, lastRestoreWriteAtMs: null, restoreWriteAtMs: null,
     restoreWritePending: false, recoveryNotBeforeMs: null, recoveryEpochStartedAtMs: null,
   };
@@ -69,7 +69,8 @@ export function createInitialState() {
  * PERSIST_RECORD is {type, record, slot}; WRITE_MIN_SOC is {type, value, reason} only.
  */
 export function transition(state, event, context) {
-  const next = { ...state };
+  // Newly introduced confirmation fields also default safely for existing callers.
+  const next = { ...createInitialState(), ...state };
   const actions = [];
   const nowMs = event?.nowMs;
   const validTime = timestamp(nowMs);
@@ -81,6 +82,7 @@ export function transition(state, event, context) {
     next.recoveryEpochStartedAtMs = nowMs;
     next.recoveryNotBeforeMs = nowMs + RESTORE_RETRY_MS;
     next.testWriteAtMs = null;
+    next.targetObservedAtMs = null;
     next.restoreWriteAtMs = null;
     next.lastRestoreWriteAtMs = null;
     next.abortReason = 'CLOCK_INVALID';
@@ -180,9 +182,22 @@ export function transition(state, event, context) {
   };
   const conflict = () => minTimeFresh && finite(minSoc?.value) &&
     minSoc.value !== next.session.baselineMinSoc && minSoc.value !== next.session.targetSoc;
+  const observeTarget = () => {
+    if (next.testWriteIssued && minFresh &&
+        minSoc.value === next.session.targetSoc &&
+        (next.targetObservedAtMs === null || minSoc.observedAtMs > next.targetObservedAtMs) &&
+        (next.testWriteAtMs === null || minSoc.observedAtMs > next.testWriteAtMs)) {
+      // A target returning after restoration invalidates that earlier restore,
+      // even if baseline returns again while completion persistence is in flight.
+      next.targetObservedAtMs = minSoc.observedAtMs;
+    }
+  };
   const baselineObserved = () => minFresh && minSoc.value === next.session.baselineMinSoc &&
     (next.recoveryEpochStartedAtMs === null || minSoc.observedAtMs > next.recoveryEpochStartedAtMs) &&
-    (!next.testWriteIssued || next.testWriteAtMs === null || minSoc.observedAtMs > next.testWriteAtMs) &&
+    // A receipt timestamp cannot prove cancellation of an issued target. After
+    // restart its outcome is unknown too, so require the full recovery sequence.
+    (!next.testWriteIssued || (next.targetObservedAtMs !== null && next.restoreWriteAtMs !== null &&
+      next.restoreWriteAtMs >= next.targetObservedAtMs)) &&
     (next.restoreWriteAtMs === null || minSoc.observedAtMs > next.restoreWriteAtMs);
   const sessionLimitsFit = () =>
     next.session.targetSoc <= Math.floor(Math.min(config.testTargetSoc, next.startSoc + config.maxSocIncrease)) &&
@@ -210,6 +225,7 @@ export function transition(state, event, context) {
   const restore = reason => {
     next.mode = 'RESTORING';
     next.reason = reason;
+    observeTarget();
     if (conflict()) {
       fault('EXTERNAL_MIN_SOC_CONFLICT');
       return;
@@ -299,6 +315,7 @@ export function transition(state, event, context) {
   }
 
   if (next.session) {
+    observeTarget();
     if (conflict()) {
       fault('EXTERNAL_MIN_SOC_CONFLICT');
       return finish();
@@ -339,6 +356,7 @@ export function transition(state, event, context) {
             return finish();
           }
           next.session = createPendingRecord({ ...next.session, sequence: saved.record.sequence + 1 });
+          next.restoreWriteAtMs = null;
           next.recoveryNotBeforeMs = next.lastNowMs + RESTORE_RETRY_MS;
           if (!timestamp(next.recoveryNotBeforeMs)) {
             fault('CLOCK_INVALID');
@@ -351,6 +369,7 @@ export function transition(state, event, context) {
         next.startSoc = null;
         next.testWriteIssued = false;
         next.testWriteAtMs = null;
+        next.targetObservedAtMs = null;
         next.restoreWriteAtMs = null;
         next.restoreWritePending = false;
         next.recoveryNotBeforeMs = null;
@@ -384,6 +403,7 @@ export function transition(state, event, context) {
         next.reason = 'TEST_RUNNING';
         next.testWriteIssued = true;
         next.testWriteAtMs = nowMs;
+        next.targetObservedAtMs = null;
         write(next.session.targetSoc, 'test_target');
       }
       return finish();
@@ -402,6 +422,11 @@ export function transition(state, event, context) {
     }
     if (baselineObserved()) {
       complete('BASELINE_CONFIRMED');
+      return finish();
+    }
+    if (minFresh && minSoc.value === next.session.baselineMinSoc && next.testWriteIssued &&
+        (next.testWriteAtMs === null || minSoc.observedAtMs > next.testWriteAtMs)) {
+      restore(next.targetObservedAtMs === null ? 'TARGET_APPLICATION_UNCONFIRMED' : 'RESTORE_UNCONFIRMED');
       return finish();
     }
     const stop = event?.type === 'DISARM' ? 'MANUAL_DISARM' :
@@ -452,6 +477,7 @@ export function transition(state, event, context) {
       next.restoreAttempts = 0;
       next.lastRestoreWriteAtMs = null;
       next.restoreWriteAtMs = null;
+      next.targetObservedAtMs = null;
       next.recoveryNotBeforeMs = null;
       next.recoveryEpochStartedAtMs = null;
       requestPersistence(next.session, 'start');

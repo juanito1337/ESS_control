@@ -122,8 +122,8 @@ rt.bootReads[msg.slot] = entry;
 if (msg.error && !missing) rt.bootReadFailed = true;
 if (!rt.bootReads.a || !rt.bootReads.b) { flow.set('cerbo', rt); return null; }
 const selected = selectLatestJournal(rt.bootReads.a, rt.bootReads.b);
-rt.journal = { ready: false, latestRecord: selected.kind === 'valid' ? selected.record : null,
-  latestSlot: selected.kind === 'valid' ? selected.slot : null };
+rt.journal = { ready: false, latestRecord: selected.record ?? null,
+  latestSlot: selected.slot ?? null };
 if (rt.bootReadFailed || selected.kind === 'invalid') {
   rt.booted = true;
   flow.set('cerbo', rt);

@@ -365,7 +365,8 @@ test('startup retains the valid pending slot and restores passively only after p
   h.runtime.telemetry.minSoc = { value: 60, observedAtMs: NOW };
   const reads = h.run('journal-start', {})[0];
   h.run('journal-collect', { ...reads[0], payload: JSON.stringify(record) });
-  const probe = h.run('journal-collect', { ...reads[1], payload: '{torn write' });
+  // Corrupt siblings now require manual recovery; a genuinely absent slot can recover.
+  const probe = h.run('journal-collect', { ...reads[1], error: { code: 'ENOENT' } });
   const boot = h.run('journal-verify', probe[0]);
   assert.deepEqual(actions(h.run('controller', boot)), []);
   h.time(NOW + 5000);
@@ -386,6 +387,58 @@ test('startup retains the valid pending slot and restores passively only after p
   assert.equal(h.runtime.state.mode, 'DISARMED');
   assert.equal(h.runtime.state.session, null);
 });
+
+test('generated boot baseline-only pending stays recoverable with live writes disabled', () => {
+  const record = { schemaVersion: 1, sequence: 7, status: 'restore_pending', sessionId: 'old-session',
+    baselineMinSoc: 20, targetSoc: 60, startedAtMs: NOW - 100, deadlineMs: NOW + 899_900,
+    restoreAttempts: 0 };
+  const h = configured();
+  h.runtime.telemetry.minSoc = { value: 20, observedAtMs: NOW };
+  const reads = h.run('journal-start', {})[0];
+  h.run('journal-collect', { ...reads[0], payload: JSON.stringify(record) });
+  const probe = h.run('journal-collect', { ...reads[1], error: { code: 'ENOENT' } });
+  assert.deepEqual(actions(h.run('controller', h.run('journal-verify', probe[0]))), []);
+  assert.equal(h.runtime.state.session.status, 'restore_pending');
+  h.time(NOW + 5_000);
+  assert.deepEqual(actions(h.run('controller', { event: { type: 'ARM' } })), []);
+  assert.notEqual(h.runtime.state.mode, 'ARMED');
+  assert.equal(h.run('write-guard', { ticket: 'forged', action: { type: 'WRITE_MIN_SOC', value: 60, reason: 'test_target' } }), null);
+  const delayed = h.run('controller', { event: { type: 'MIN_SOC_OBSERVED', value: 60 } });
+  const saved = save(h, prepareWrite(h, actions(delayed)[0]), NOW + 5_001);
+  const ticket = actions(saved)[0];
+  assert.deepEqual(h.run('write-guard', ticket), { payload: 20 });
+  assert.equal(h.run('write-guard', ticket), null, 'restore ticket is one-use');
+  h.time(NOW + 5_002);
+  const restored = h.run('controller', { event: { type: 'MIN_SOC_OBSERVED', value: 20 } });
+  save(h, prepareWrite(h, actions(restored)[0]), NOW + 5_003);
+  assert.equal(h.runtime.state.session, null);
+});
+
+for (const status of ['completed', 'restore_pending']) {
+  test(`generated ${status} journal with corrupt sibling blocks all authorization and preserves evidence`, () => {
+    const record = { schemaVersion: 1, sequence: 7, status, sessionId: 'old-session',
+      baselineMinSoc: 20, targetSoc: 60, startedAtMs: NOW - 100, deadlineMs: NOW + 899_900,
+      restoreAttempts: 0 };
+    const h = ready();
+    h.runtime.booted = false;
+    h.runtime.started = false;
+    h.runtime.state = null;
+    const reads = h.run('journal-start', {})[0];
+    h.run('journal-collect', { ...reads[0], payload: JSON.stringify(record) });
+    const collected = h.run('journal-collect', { ...reads[1], payload: '{torn newer record' });
+    assert.equal(collected[0], null, 'do not probe or overwrite storage with a corrupt sibling');
+    assert.equal(h.runtime.journal.ready, false);
+    assert.deepEqual(plain(h.runtime.journal.latestRecord), record);
+    assert.deepEqual(actions(h.run('controller', collected[1])), []);
+    assert.equal(h.runtime.state.mode, 'FAULT');
+    h.time(NOW + 5_000);
+    for (const type of ['ARM', 'TICK', 'DISARM']) {
+      assert.deepEqual(actions(h.run('controller', { event: { type } })), []);
+    }
+    assert.equal(h.run('write-guard', { action: { type: 'WRITE_MIN_SOC', value: 60, reason: 'test_target' } }), null);
+    assert.deepEqual(plain(h.runtime.journal.latestRecord), record);
+  });
+}
 
 test('journal writer failure preserves pending recovery evidence and blocks restore', () => {
   const { h, action } = started();

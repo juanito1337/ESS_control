@@ -223,11 +223,11 @@ test('missing journal slots are distinct from malformed or incomplete data', () 
   assert.equal(selected.slot, 'b');
 });
 
-test('one corrupt journal slot does not hide the newest valid slot', () => {
+test('one corrupt journal slot preserves surviving evidence but cannot authorize operation', () => {
   const corruptA = decodeJournalSlot('{truncated', 'a');
   const validBSequence2 = slot({ ...pending, sequence: 2 }, 'b');
   const selected = selectLatestJournal(corruptA, validBSequence2);
-  assert.equal(selected.kind, 'valid');
+  assert.equal(selected.kind, 'invalid');
   assert.equal(selected.record.sequence, 2);
   assert.equal(selected.slot, 'b');
 });

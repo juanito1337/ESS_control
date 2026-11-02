@@ -168,7 +168,10 @@ export function selectLatestJournal(a, b) {
   }
   valid.sort((left, right) => right.record.sequence - left.record.sequence ||
     left.slot.localeCompare(right.slot));
-  return { kind: 'valid', record: canonicalRecord(valid[0].record), slot: valid[0].slot, errors };
+  // A corrupt sibling may have contained a newer pending obligation. Retain the
+  // survivor for manual recovery, but never treat it as operational authority.
+  return { kind: [a, b].some(entry => entry.kind === 'invalid') ? 'invalid' : 'valid',
+    record: canonicalRecord(valid[0].record), slot: valid[0].slot, errors };
 }
 
 export function nextJournalSlot(current) {
