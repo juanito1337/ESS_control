@@ -55,6 +55,7 @@ export function createInitialState() {
     mode: 'DISARMED', reason: 'NOT_ARMED', lastNowMs: null, armExpiresAtMs: null,
     session: null, startSoc: null, latestRecord: null, latestSlot: null, pendingPersistence: null,
     abortReason: null, testWriteIssued: false, testWriteAtMs: null, targetObservedAtMs: null,
+    restoreFollowsTarget: false,
     restoreAttempts: 0, lastRestoreWriteAtMs: null, restoreWriteAtMs: null,
     restoreWritePending: false, recoveryNotBeforeMs: null, recoveryEpochStartedAtMs: null,
   };
@@ -83,6 +84,7 @@ export function transition(state, event, context) {
     next.recoveryNotBeforeMs = nowMs + RESTORE_RETRY_MS;
     next.testWriteAtMs = null;
     next.targetObservedAtMs = null;
+    next.restoreFollowsTarget = false;
     next.restoreWriteAtMs = null;
     next.lastRestoreWriteAtMs = null;
     next.abortReason = 'CLOCK_INVALID';
@@ -185,11 +187,14 @@ export function transition(state, event, context) {
   const observeTarget = () => {
     if (next.testWriteIssued && minFresh &&
         minSoc.value === next.session.targetSoc &&
-        (next.targetObservedAtMs === null || minSoc.observedAtMs > next.targetObservedAtMs) &&
+        (event?.type === 'MIN_SOC_OBSERVED' || next.targetObservedAtMs === null ||
+          minSoc.observedAtMs > next.targetObservedAtMs) &&
         (next.testWriteAtMs === null || minSoc.observedAtMs > next.testWriteAtMs)) {
-      // A target returning after restoration invalidates that earlier restore,
-      // even if baseline returns again while completion persistence is in flight.
-      next.targetObservedAtMs = minSoc.observedAtMs;
+      // Event processing establishes order even when receipt timestamps tie.
+      // Every target event revokes an earlier restore; context samples only do
+      // so when newly observed, rather than on every safety tick/readback.
+      next.targetObservedAtMs = Math.max(next.targetObservedAtMs ?? 0, minSoc.observedAtMs);
+      next.restoreFollowsTarget = false;
     }
   };
   const baselineObserved = () => minFresh && minSoc.value === next.session.baselineMinSoc &&
@@ -197,7 +202,7 @@ export function transition(state, event, context) {
     // A receipt timestamp cannot prove cancellation of an issued target. After
     // restart its outcome is unknown too, so require the full recovery sequence.
     (!next.testWriteIssued || (next.targetObservedAtMs !== null && next.restoreWriteAtMs !== null &&
-      next.restoreWriteAtMs >= next.targetObservedAtMs)) &&
+      next.restoreFollowsTarget === true)) &&
     (next.restoreWriteAtMs === null || minSoc.observedAtMs > next.restoreWriteAtMs);
   const sessionLimitsFit = () =>
     next.session.targetSoc <= Math.floor(Math.min(config.testTargetSoc, next.startSoc + config.maxSocIncrease)) &&
@@ -220,6 +225,7 @@ export function transition(state, event, context) {
     next.restoreWritePending = false;
     next.lastRestoreWriteAtMs = next.lastNowMs;
     next.restoreWriteAtMs = nowMs;
+    next.restoreFollowsTarget = next.targetObservedAtMs !== null;
     write(next.session.baselineMinSoc, 'restore_baseline');
   };
   const restore = reason => {
@@ -357,6 +363,7 @@ export function transition(state, event, context) {
           }
           next.session = createPendingRecord({ ...next.session, sequence: saved.record.sequence + 1 });
           next.restoreWriteAtMs = null;
+          next.restoreFollowsTarget = false;
           next.recoveryNotBeforeMs = next.lastNowMs + RESTORE_RETRY_MS;
           if (!timestamp(next.recoveryNotBeforeMs)) {
             fault('CLOCK_INVALID');
@@ -370,6 +377,7 @@ export function transition(state, event, context) {
         next.testWriteIssued = false;
         next.testWriteAtMs = null;
         next.targetObservedAtMs = null;
+        next.restoreFollowsTarget = false;
         next.restoreWriteAtMs = null;
         next.restoreWritePending = false;
         next.recoveryNotBeforeMs = null;
@@ -404,6 +412,7 @@ export function transition(state, event, context) {
         next.testWriteIssued = true;
         next.testWriteAtMs = nowMs;
         next.targetObservedAtMs = null;
+        next.restoreFollowsTarget = false;
         write(next.session.targetSoc, 'test_target');
       }
       return finish();
@@ -478,6 +487,7 @@ export function transition(state, event, context) {
       next.lastRestoreWriteAtMs = null;
       next.restoreWriteAtMs = null;
       next.targetObservedAtMs = null;
+      next.restoreFollowsTarget = false;
       next.recoveryNotBeforeMs = null;
       next.recoveryEpochStartedAtMs = null;
       requestPersistence(next.session, 'start');

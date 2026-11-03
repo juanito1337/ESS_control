@@ -869,6 +869,36 @@ test('target then baseline during completion persistence cannot hide renewed rec
   assert.deepEqual(writes(saved), []);
 });
 
+for (const observedAtMs of [NOW + 10, NOW + 11]) {
+  test(`target event processed after restore in the same millisecond retains recovery (${observedAtMs})`, () => {
+    const { result } = started();
+    const requested = transition(result.state, event('DISARM', NOW + 10), chargingContext(NOW + 10));
+    const restoring = confirmRestore(requested, NOW + 11, chargingContext(NOW + 10));
+    assert.deepEqual(writes(restoring), [{ type: 'WRITE_MIN_SOC', value: 20, reason: 'restore_baseline' }]);
+    const returned = transition(restoring.state, event('MIN_SOC_OBSERVED', NOW + 11, {
+      value: 60, observedAtMs,
+    }), chargingContext(NOW + 11));
+    const baseline = transition(returned.state, event('MIN_SOC_OBSERVED', NOW + 12, {
+      value: 20, observedAtMs: NOW + 12,
+    }), context(NOW + 12));
+    assert.deepEqual(baseline.actions, [], 'a later-processed target needs another restore, even when timestamps tie');
+    assert.equal(baseline.state.mode, 'RESTORING');
+    assert.equal(baseline.state.session.status, 'restore_pending');
+    assert.equal(baseline.state.session.restoreAttempts, 1);
+    const delayed = transition(baseline.state, event('MIN_SOC_OBSERVED', NOW + 5_011, {
+      value: 60, observedAtMs: NOW + 5_011,
+    }), chargingContext(NOW + 5_011));
+    const secondRestore = confirmRestore(delayed, NOW + 5_012);
+    assert.equal(secondRestore.state.session.restoreAttempts, 2);
+    const readback = transition(secondRestore.state, event('MIN_SOC_OBSERVED', NOW + 5_013, {
+      value: 20, observedAtMs: NOW + 5_013,
+    }), context(NOW + 5_013));
+    const completed = save(readback.state, persist(readback), NOW + 5_014, context(NOW + 5_014));
+    assert.equal(completed.state.session, null);
+    assert.equal(completed.state.latestRecord.restoreAttempts, 2);
+  });
+}
+
 
 function startedAtLaterClock() {
   const time = NOW + 7_200_000;

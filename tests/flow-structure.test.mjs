@@ -608,6 +608,31 @@ test('generated controller and guard restore after a one-hour rollback before th
   assert.equal(h.runtime.state.mode, 'DISARMED');
 });
 
+test('generated same-millisecond target after restore retains recovery until another restore and readback', () => {
+  const { h, action } = started();
+  assert.deepEqual(h.run('write-guard', action), { payload: 60 });
+  h.time(NOW + 10);
+  h.run('controller', { event: { type: 'MIN_SOC_OBSERVED', value: 60 } });
+  const requested = h.run('controller', { event: { type: 'DISARM' } });
+  const firstRestore = save(h, prepareWrite(h, actions(requested)[0]), NOW + 11);
+  assert.deepEqual(h.run('write-guard', actions(firstRestore)[0]), { payload: 20 });
+  h.run('controller', { event: { type: 'MIN_SOC_OBSERVED', value: 60 } });
+  h.time(NOW + 12);
+  const baseline = h.run('controller', { event: { type: 'MIN_SOC_OBSERVED', value: 20 } });
+  assert.deepEqual(actions(baseline), [], 'do not write a completed record after the renewed target');
+  assert.equal(h.runtime.state.session.status, 'restore_pending');
+  h.time(NOW + 5_011);
+  const delayed = h.run('controller', { event: { type: 'MIN_SOC_OBSERVED', value: 60 } });
+  const secondRestore = save(h, prepareWrite(h, actions(delayed)[0]), NOW + 5_012);
+  assert.deepEqual(h.run('write-guard', actions(secondRestore)[0]), { payload: 20 });
+  assert.equal(h.run('write-guard', actions(secondRestore)[0]), null);
+  h.time(NOW + 5_013);
+  const readback = h.run('controller', { event: { type: 'MIN_SOC_OBSERVED', value: 20 } });
+  save(h, prepareWrite(h, actions(readback)[0]), NOW + 5_014);
+  assert.equal(h.runtime.state.session, null);
+  assert.equal(h.runtime.state.latestRecord.restoreAttempts, 2);
+});
+
 for (const failure of ['http-catch', 'http-response', 'soc-input', 'min-soc-input']) {
   test(`generated ${failure} provenance preserves an in-flight restore acknowledgement`, () => {
     const { h, action } = started();
