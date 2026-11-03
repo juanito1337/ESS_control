@@ -202,6 +202,7 @@ const io = rt?.io;
 if (!io || io.generation !== rt.epoch || msg.ioId !== io.id ||
     msg.ioGeneration !== io.generation || msg.filename !== io.filename) return null;
 rt.io = null;
+// Core file-in decodes UTF-8: verify correlated text, not unchanged raw bytes.
 const exact = !msg.error && msg.payload === io.bytes &&
   (io.kind === 'probe' || decodeJournalSlot(msg.payload, io.slot).kind === 'valid');
 if (!exact) {
@@ -366,8 +367,8 @@ export function buildFlow() {
     filename: 'filename', filenameType: 'msg', appendNewline: false, createDir: false,
     overwriteFile: 'true', encoding: 'utf8',
   });
-  add('journal-readback', 'file in', 'Read exact bytes after file close', [['journal-verify']], reader);
-  fn('journal-verify', 'Exact readback before JOURNAL_SAVED', config + verifyAdapter, [['controller']]);
+  add('journal-readback', 'file in', 'Read UTF-8 text after file close', [['journal-verify']], reader);
+  fn('journal-verify', 'Correlated UTF-8 text before JOURNAL_SAVED', config + verifyAdapter, [['controller']]);
   fn('write-guard', 'Final one-use integer write authorization', controller + guardAdapter, [['ess-output']]);
   add('ess-output', 'victron-output-ess', 'SELECT SERVICE: Minimum SoC ONLY', [], {
     service: '', path: minSocPath, serviceObj: {},
