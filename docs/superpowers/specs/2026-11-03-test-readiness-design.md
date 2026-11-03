@@ -66,6 +66,17 @@ this document adds fixes established by the subsequent review.
 - A possible continuous-session regression makes the plan unusable immediately;
   latch a genuine regression only after independent confirmation with the
   unchanged session anchor and no disconnect evidence.
+- Distinguish an accounting-neutral observation from confirmation of a new
+  identity. With continuous observed connection, no unresolved boundary or
+  restart ambiguity, an unchanged accepted meter and nondecreasing raw timer
+  may keep the existing balance usable while charging is paused. Drifting
+  receipt-time minus duration alone does not invalidate this neutral case.
+  Never move an accepted anchor to follow pauses or use neutrality to clear an
+  unresolved reconnect. A new zero-energy baseline may have explicitly unknown
+  identity; in schema 2 permit `lastSessionStartMs: null` while connected only
+  when `lastSessionEnergyKwh === 0`. Do not fabricate a wall-clock anchor. The
+  first positive credit requires independent attribution/confirmation; if it
+  cannot be established after a pause or restart, remain pending.
 - Preserve and count a delayed positive final meter from the old session while
   disconnected when attribution is confirmed; ambiguous tails remain pending.
 - At window rollover, count a proven wholly new-window session from zero.
