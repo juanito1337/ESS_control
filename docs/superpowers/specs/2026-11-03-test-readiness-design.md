@@ -91,6 +91,16 @@ this document adds fixes established by the subsequent review.
 - Corrupt sibling session slots must not silently select a possibly stale
   balance. Fail closed and preserve files. Retain schema 2 where its existing
   fields are sufficient; add no unsafe automatic migration or reset tool.
+- Restart evidence limit: schema2 cannot preserve an observed but unconfirmed
+  old-session tail across a process crash. Boot from an already-disconnected
+  durable record, or a connected null/zero identity, in the same mobility
+  window therefore remains `SESSION_RESTART_UNCERTAIN`; fresh neutral samples
+  and a new session's two pairs do not clear this history gap. Reconnects whose
+  disconnect was observed in the live runtime and continuation of committed
+  known-anchor connected records remain supported. Old-period uncertainty may
+  clear only at an independently safe new-window boundary, never by silently
+  resetting same-window history. Operator reconciliation is required for the
+  unresolved same-window case; there is no automatic ledger-reset tool.
 
 ## Publication and monitoring
 
