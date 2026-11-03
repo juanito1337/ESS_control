@@ -22,13 +22,13 @@ const record = (overrides = {}) => ({
 // a journal choice that would restart from stale or conflicting durable state.
 test('replug in the same mobility window preserves delivered energy', () => {
   const initial = createSessionRecord(observation()).record;
-  const afterFour = advanceSessionRecord(initial, observation({ sessionEnergyKwh: 4 })).record;
-  const unplugged = advanceSessionRecord(afterFour, observation({ connected: false, sessionEnergyKwh: 4 })).record;
-  const replugged = advanceSessionRecord(unplugged, observation({ observedAtMs: 2_005_000 })).record;
+  const afterFour = advanceSessionRecord(initial, observation({ sessionEnergyKwh: 4, observedAtMs: 2_600_000, sessionTimeSeconds: 600 })).record;
+  const unplugged = advanceSessionRecord(afterFour, observation({ connected: false, sessionEnergyKwh: 4, observedAtMs: 2_600_000, sessionTimeSeconds: 600 })).record;
+  const replugged = advanceSessionRecord(unplugged, observation({ observedAtMs: 2_605_000 })).record;
   assert.equal(replugged.deliveredKwh, 4);
   assert.equal(replugged.lastSessionEnergyKwh, 0);
   assert.equal(advanceSessionRecord(replugged, observation({ sessionEnergyKwh: 0.25,
-    observedAtMs: 2_006_000, sessionTimeSeconds: 1 })).record.deliveredKwh, 4.25);
+    observedAtMs: 2_615_000, sessionTimeSeconds: 10 })).record.deliveredKwh, 4.25);
 });
 
 test('first boot counts energy from a session starting inside the window', () => {
@@ -55,16 +55,17 @@ test('first boot accepts zero-energy pre-window and disconnected baselines', () 
 });
 
 test('a new deadline while still connected resets delivered energy and preserves the meter baseline', () => {
-  const first = createSessionRecord(observation({ sessionEnergyKwh: 3.5 })).record;
+  const first = createSessionRecord(observation({ sessionEnergyKwh: 3.5, sessionTimeSeconds: 500 })).record;
   const rollover = observation({ windowId: 'next', windowStartMs: 100_000_000,
-    deadlineMs: 200_000_000, observedAtMs: 101_000_000, sessionEnergyKwh: 3.5, sessionTimeSeconds: 99_000 });
+    deadlineMs: 200_000_000, observedAtMs: 101_000_000, sessionEnergyKwh: 3.5, sessionTimeSeconds: 99_500 });
   const result = advanceSessionRecord(first, rollover);
   assert.equal(result.code, 'SESSION_ADVANCED');
   assert.equal(result.changed, true);
   assert.equal(result.record.deliveredKwh, 0);
   assert.equal(result.record.lastSessionEnergyKwh, 3.5);
   assert.equal(result.record.sequence, 2);
-  assert.equal(advanceSessionRecord(result.record, { ...rollover, sessionEnergyKwh: 3.75 }).record.deliveredKwh, 0.25);
+  assert.equal(advanceSessionRecord(result.record, { ...rollover, sessionEnergyKwh: 3.75,
+    observedAtMs: 101_010_000, sessionTimeSeconds: 99_510 }).record.deliveredKwh, 0.25);
 });
 
 test('energy regression while still connected fails closed', () => {
@@ -89,9 +90,10 @@ test('each persisted change increments sequence once and timestamp-only observat
   assert.equal(unchanged.code, 'SESSION_UNCHANGED');
   assert.equal(unchanged.changed, false);
   assert.deepEqual(unchanged.record, previous);
-  const changed = advanceSessionRecord(previous, observation({ connected: false, sessionEnergyKwh: 1.2345, observedAtMs: 2_002_000 }));
+  const changed = advanceSessionRecord(previous, observation({ connected: false, sessionEnergyKwh: 1.2345,
+    observedAtMs: 2_200_000, sessionTimeSeconds: 200 }));
   assert.equal(changed.record.sequence, 5);
-  assert.equal(changed.record.updatedAtMs, 2_002_000);
+  assert.equal(changed.record.updatedAtMs, 2_200_000);
   assert.equal(changed.record.deliveredKwh, 1.2345);
   assert.deepEqual(previous, record({ sequence: 4 }));
 });
@@ -158,11 +160,64 @@ test('restart from either valid slot keeps the same window total', () => {
   assert.equal(selectLatestSessionSlot(b, decodeSessionSlot(null, 'a')).record.deliveredKwh, 6.25);
 });
 
-test('one corrupt slot plus one valid slot selects the valid record and reports corruption', () => {
+test('one corrupt slot blocks the surviving possibly stale record', () => {
   const selected = selectLatestSessionSlot(decodeSessionSlot('{truncated', 'a'), decodeSessionSlot(encodeSessionRecord(record()), 'b'));
-  assert.equal(selected.kind, 'valid');
-  assert.equal(selected.slot, 'b');
+  assert.equal(selected.kind, 'invalid');
+  assert.equal(selected.record, undefined);
   assert.ok(selected.errors.length > 0);
+});
+
+test('rollover counts a proven wholly new-window session and rejects unknown splits', () => {
+  const before = record({ deliveredKwh: 4, lastSessionEnergyKwh: 4,
+    connected: false, disconnectedAtMs: 99_000_000, updatedAtMs: 99_000_000 });
+  const input = observation({ windowId: 'next', windowStartMs: 100_000_000,
+    deadlineMs: 200_000_000, observedAtMs: 102_000_000, sessionEnergyKwh: 3, sessionTimeSeconds: 1000 });
+  assert.equal(advanceSessionRecord(before, input).record.deliveredKwh, 3);
+  const continuous = { ...before, connected: true, disconnectedAtMs: null };
+  assert.equal(advanceSessionRecord(continuous, { ...input, sessionEnergyKwh: 5,
+    sessionTimeSeconds: 100000 }).code, 'SESSION_WINDOW_AMBIGUOUS');
+});
+test('confirmed disconnected tail is credited before the next session', () => {
+  const disconnected = record({ deliveredKwh: 4, lastSessionEnergyKwh: 4,
+    connected: false, disconnectedAtMs: 2_100_000, updatedAtMs: 2_100_000 });
+  const tail = advanceSessionRecord(disconnected, observation({ connected: false,
+    sessionEnergyKwh: 4.1, sessionTimeSeconds: 120, observedAtMs: 2_120_000 })).record;
+  assert.equal(tail.deliveredKwh, 4.1);
+  const next = advanceSessionRecord(tail, observation({ sessionEnergyKwh: 0.125,
+    sessionTimeSeconds: 20, observedAtMs: 2_200_000 })).record;
+  assert.equal(next.deliveredKwh, 4.225);
+});
+test('physical jump guard rejects 4 to 1000 in ten seconds with generous bounded tolerance', () => {
+  const before = record({ deliveredKwh: 4, lastSessionEnergyKwh: 4 });
+  const input = observation({ sessionEnergyKwh: 1000, sessionTimeSeconds: 10, observedAtMs: 2_010_000 });
+  assert.equal(advanceSessionRecord(before, input).code, 'SESSION_ENERGY_JUMP');
+  assert.equal(advanceSessionRecord(before, { ...input, sessionEnergyKwh: 4.29 }).ok, true);
+  assert.equal(advanceSessionRecord(before, { ...input, sessionEnergyKwh: 4.30 }).ok, false);
+  assert.equal(advanceSessionRecord(before, observation({ sessionEnergyKwh: 4.01 })).ok, true);
+});
+test('initial positive meter must fit the physical bound too', () => {
+  assert.equal(createSessionRecord(observation({ sessionEnergyKwh: 1000, sessionTimeSeconds: 10 })).code, 'SESSION_ENERGY_JUMP');
+  const zero = createSessionRecord(observation()).record;
+  assert.equal(advanceSessionRecord(zero, observation({ observedAtMs: 5_600_000,
+    sessionEnergyKwh: 10, sessionTimeSeconds: 10 })).code, 'SESSION_ENERGY_JUMP');
+});
+test('confirmed zero reconnect preserves explicitly unknown identity instead of inventing an anchor', () => {
+  const before = record({ connected: false, disconnectedAtMs: 2000000 });
+  const next = advanceSessionRecord(before, observation({ observedAtMs: 2020000, sessionTimeSeconds: 10 })).record;
+  assert.equal(next.lastSessionStartMs, null);
+  assert.equal(decodeSessionSlot(encodeSessionRecord(next), 'a').kind, 'valid');
+});
+test('a positive disconnected delta with a mixed time identity is never credited', () => {
+  const before = record({ lastSessionEnergyKwh: 4, deliveredKwh: 4 });
+  const result = advanceSessionRecord(before, observation({ connected: false,
+    sessionEnergyKwh: 4.1, observedAtMs: 2100000, sessionTimeSeconds: 10 }));
+  assert.equal(result.code, 'SESSION_BOUNDARY_PENDING');
+});
+test('rollover cannot rebase a regressed continuous meter', () => {
+  const before = record({ lastSessionEnergyKwh: 4, deliveredKwh: 4 });
+  const result = advanceSessionRecord(before, observation({ windowId: 'next', windowStartMs: 100000000,
+    deadlineMs: 200000000, observedAtMs: 101000000, sessionEnergyKwh: 1, sessionTimeSeconds: 99000 }));
+  assert.equal(result.code, 'SESSION_ENERGY_REGRESSION');
 });
 
 test('two corrupt slots fail closed while two missing slots allow first boot', () => {
@@ -213,8 +268,8 @@ test('slot choice alternates and invalid slot identities are rejected', () => {
 });
 
 // Catch counting only the delta from the previous connection's meter.
-test('confirmed nonzero reconnect counts its first meter from zero after restart', () => {
-  const first = createSessionRecord(observation({ sessionEnergyKwh: 4, sessionTimeSeconds: 500 })).record;
+test('independently confirmed nonzero reconnect counts from zero on a roundtripped record', () => {
+  const first = createSessionRecord(observation({ sessionEnergyKwh: 4, sessionTimeSeconds: 600 })).record;
   const disconnected = advanceSessionRecord(first, observation({ connected: false,
     sessionEnergyKwh: 4, sessionTimeSeconds: 600, observedAtMs: 2_100_000 })).record;
   const restored = decodeSessionSlot(encodeSessionRecord(disconnected), 'a').record;
@@ -226,7 +281,7 @@ test('confirmed nonzero reconnect counts its first meter from zero after restart
 });
 
 test('reconnect with a session predating the disconnect stays ambiguous after restart', () => {
-  const first = createSessionRecord(observation({ sessionEnergyKwh: 4, sessionTimeSeconds: 500 })).record;
+  const first = createSessionRecord(observation({ sessionEnergyKwh: 4, sessionTimeSeconds: 600 })).record;
   const disconnected = advanceSessionRecord(first, observation({ connected: false,
     sessionEnergyKwh: 4, sessionTimeSeconds: 600, observedAtMs: 2_100_000 })).record;
   const restored = decodeSessionSlot(encodeSessionRecord(disconnected), 'b').record;
@@ -240,10 +295,10 @@ test('reconnect with a session predating the disconnect stays ambiguous after re
 });
 
 test('connected restart accepts continuation but rejects an unobserved session boundary', () => {
-  const first = createSessionRecord(observation({ sessionEnergyKwh: 4, sessionTimeSeconds: 500 })).record;
+  const first = createSessionRecord(observation({ sessionEnergyKwh: 4, sessionTimeSeconds: 600 })).record;
   const restored = decodeSessionSlot(encodeSessionRecord(first), 'a').record;
   const continued = advanceSessionRecord(restored, observation({ sessionEnergyKwh: 4.125,
-    sessionTimeSeconds: 900, observedAtMs: 2_400_000 }));
+    sessionTimeSeconds: 1000, observedAtMs: 2_400_000 }));
   assert.equal(continued.record.deliveredKwh, 4.125);
   const ambiguous = advanceSessionRecord(restored, observation({ sessionEnergyKwh: 4.125,
     sessionTimeSeconds: 120, observedAtMs: 2_400_000 }));
@@ -252,7 +307,7 @@ test('connected restart accepts continuation but rejects an unobserved session b
 });
 
 test('reconnect whose inferred start overlaps the disconnect clock precision is ambiguous', () => {
-  const first = createSessionRecord(observation({ sessionEnergyKwh: 4, sessionTimeSeconds: 500 })).record;
+  const first = createSessionRecord(observation({ sessionEnergyKwh: 4, sessionTimeSeconds: 600 })).record;
   const disconnected = advanceSessionRecord(first, observation({ connected: false,
     sessionEnergyKwh: 4, sessionTimeSeconds: 600, observedAtMs: 2_100_000 })).record;
   for (const observedAtMs of [2_220_000, 2_220_500, 2_221_000]) {
@@ -264,12 +319,12 @@ test('reconnect whose inferred start overlaps the disconnect clock precision is 
 });
 
 test('schema v2 preserves session identity and rejects identity-free v1 records', () => {
-  const first = createSessionRecord(observation({ sessionEnergyKwh: 4, sessionTimeSeconds: 500 })).record;
+  const first = createSessionRecord(observation({ sessionEnergyKwh: 4, sessionTimeSeconds: 600 })).record;
   const disconnected = advanceSessionRecord(first, observation({ connected: false,
     sessionEnergyKwh: 4, sessionTimeSeconds: 600, observedAtMs: 2_100_000 })).record;
   const restored = decodeSessionSlot(encodeSessionRecord(disconnected), 'a').record;
   assert.equal(restored.schemaVersion, 2);
-  assert.equal(restored.lastSessionStartMs, 1_500_000);
+  assert.equal(restored.lastSessionStartMs, 1_400_000);
   assert.equal(restored.disconnectedAtMs, 2_100_000);
   const { lastSessionStartMs, disconnectedAtMs, ...legacy } = restored;
   legacy.schemaVersion = 1;

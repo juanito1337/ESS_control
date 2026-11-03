@@ -18,10 +18,13 @@ function scenario({ nowMs = NOW, prices = [0.25, 0.10, 0.35], minutes = 60,
   observedAtMs = nowMs, fetchedAtMs = nowMs, priceStartMs } = {}) {
   const config = validateShadowConfig({ ...site, ...overrides }).config;
   const window = nextMobilityWindow(nowMs);
+  // Positive delivered fixtures represent an hour of prior charging, not an
+  // impossible instantaneous multi-kWh jump from a time-zero session.
+  const sessionTimeSeconds = deliveredKwh > 0 ? 3600 : 0;
   const samples = Object.fromEntries(Object.entries({ soc: 65, minSoc: 20,
     evStatus: status, evMode: 0, evSetCurrent: Math.min(6, maxCurrentA),
     evMaxCurrent: maxCurrentA, evCurrent: 0, evPower: 0, evL1Power: 0,
-    evL2Power: 0, evL3Power: 0, evSessionEnergy: deliveredKwh, evSessionTime: 0,
+    evL2Power: 0, evL3Power: 0, evSessionEnergy: deliveredKwh, evSessionTime: sessionTimeSeconds,
   }).map(([key, value]) => [key, { value, observedAtMs }]));
   const telemetry = normalizeTelemetry(samples, nowMs, config);
   const start = priceStartMs ?? Math.floor(nowMs / (minutes * MINUTE)) * minutes * MINUTE;
@@ -32,7 +35,7 @@ function scenario({ nowMs = NOW, prices = [0.25, 0.10, 0.35], minutes = 60,
   ] } } }, { nowMs, deadlineMs: window.deadlineMs, fetchedAtMs,
     maxPriceAgeSeconds: config.maxPriceAgeSeconds });
   const session = createSessionRecord({ ...window, observedAtMs: nowMs,
-    connected: status !== 0, sessionEnergyKwh: deliveredKwh, sessionTimeSeconds: 0 }).record;
+    connected: status !== 0, sessionEnergyKwh: deliveredKwh, sessionTimeSeconds }).record;
   return { nowMs, config, window, telemetry, tariff, session };
 }
 

@@ -21,7 +21,7 @@ const dependencies = {
   config: '',
   telemetry: 'const { validateShadowConfig } = config;',
   'time-grid': 'const { PRODUCT_RULES } = config;',
-  tariff: '', 'session-ledger': '', 'mqtt-payload': '',
+  tariff: '', 'session-ledger': '', 'session-observer': '', 'mqtt-payload': '',
   planner: 'const { PRODUCT_RULES, validateShadowConfig } = config;\n' +
     'const { nextMobilityWindow } = timeGrid;\nconst { encodeSessionRecord } = sessionLedger;',
 };
@@ -52,7 +52,7 @@ let rt = flow.get('essShadow');
 if (!rt) {
   rt = { generation: flow.get('essShadowGeneration') || 0, serial: 0,
     started: false, booted: false, announced: false, bootReads: {}, samples: {},
-    sampleSerial: 0, sessionCohort: {}, sessionPending: false,
+    sampleSerial: 0, observer: null, sessionPending: true, sessionReason: null,
     ledger: { ready: false, record: null, slot: null }, io: null, httpPending: null,
     tariff: null, view: null, lastPlanId: null,
     lastPlanPublishedAtMs: null, lastPlanValidUntilMs: null, prefix: null };
@@ -76,6 +76,7 @@ const event = msg.event;
 if (!rt || !event) return null;
 if (event.type === 'SAMPLE') {
   if (!${JSON.stringify(inputs.map(([key]) => key))}.includes(event.key)) return null;
+  rt.observer = sessionObserver.recordSessionSample(rt.observer, event);
   rt.samples[event.key] = { value: typeof event.value === 'number' && Number.isFinite(event.value) ? event.value : null,
     observedAtMs: Number.isSafeInteger(event.observedAtMs) ? event.observedAtMs : Date.now(),
     revision: ++rt.sampleSerial };
@@ -157,30 +158,21 @@ const snapshot = telemetry.normalizeTelemetry(rt.samples, nowMs, rt.config.confi
 if (rt.prefix !== rt.config.config.sessionFilePrefix) { rt.ledger.ready = false; rt.io = null; }
 let write = null;
 if (rt.ledger.ready && snapshot.ok && !rt.io) {
-  // Independent input messages are not an atomic session observation. Consume
-  // a cohort only after all three inputs refreshed; retain it outside ledger so
-  // an exact readback cannot erase samples/pending transitions received during I/O.
-  const keys = ['evStatus', 'evSessionEnergy', 'evSessionTime'];
-  const complete = keys.every(key => rt.samples[key].revision > (rt.sessionCohort[key] || 0));
-  rt.sessionPending = keys.some(key => rt.samples[key].revision !== rt.sessionCohort[key]);
-  const observedAtMs = Math.max(...keys.map(key => rt.samples[key].observedAtMs));
-  const sampleWindow = timeGrid.nextMobilityWindow(snapshot.observedAtMs);
-  if (complete && observedAtMs < sampleWindow.deadlineMs) {
-    const observation = { ...sampleWindow, observedAtMs,
-      sessionTimeObservedAtMs: rt.samples.evSessionTime.observedAtMs,
-      connectionObservedAtMs: rt.samples.evStatus.observedAtMs,
-      connected: snapshot.evcs.connected, sessionEnergyKwh: snapshot.evcs.sessionEnergyKwh,
-      sessionTimeSeconds: snapshot.evcs.sessionTimeSeconds };
+  const evaluated = sessionObserver.evaluateSessionObserver(rt.observer, rt.ledger.record, window, nowMs);
+  rt.observer = evaluated.state;
+  rt.sessionPending = evaluated.pending;
+  rt.sessionReason = evaluated.reason;
+  if (evaluated.fault) rt.ledger.ready = false;
+  if (evaluated.observation && !evaluated.fault) {
+    const observation = evaluated.observation;
     const candidate = rt.ledger.record ? sessionLedger.advanceSessionRecord(rt.ledger.record, observation)
       : sessionLedger.createSessionRecord(observation);
-    // A reconnect may still carry the old session's meter/time. Keep it unusable
-    // but retry with later samples; a continuous-session regression still latches.
-    const provisional = candidate.code === 'SESSION_BASELINE_AMBIGUOUS' &&
-      rt.ledger.record?.connected === false && observation.connected;
-    if (!candidate.ok && !provisional) rt.ledger.ready = false;
-    if (candidate.ok) {
-      rt.sessionCohort = Object.fromEntries(keys.map(key => [key, rt.samples[key].revision]));
-      rt.sessionPending = false;
+    if (!candidate.ok) {
+      rt.sessionPending = true;
+      rt.sessionReason = candidate.code;
+      // Attribution uncertainty is retryable, but never rebases the durable sum.
+      if (!['SESSION_BASELINE_AMBIGUOUS', 'SESSION_BOUNDARY_PENDING', 'SESSION_WINDOW_AMBIGUOUS'].includes(candidate.code)) rt.ledger.ready = false;
+      else rt.observer = { ...rt.observer, proposal: null, continuity: false, boundary: true };
     }
     if (candidate.ok && (!rt.ledger.record || candidate.changed)) {
       const slot = sessionLedger.nextSessionSlot(rt.ledger.slot);
@@ -205,7 +197,8 @@ const plan = planner.buildShadowPlan({ nowMs, config: rt.config.config, window,
   telemetry: snapshot, tariff: prices, session: rt.ledger.ready && !rt.io && !rt.sessionPending ? rt.ledger.record : null });
 // Storage uncertainty dominates other invalid input: never display a usable candidate.
 if (!rt.ledger.ready || rt.io || rt.sessionPending) {
-  plan.status = 'PLAN_INVALID'; plan.reason = 'SESSION_LEDGER_INVALID';
+  plan.status = 'PLAN_INVALID'; plan.reason = rt.ledger.ready && !rt.io && rt.sessionPending
+    ? rt.sessionReason || 'SESSION_BOUNDARY_PENDING' : 'SESSION_LEDGER_INVALID';
   plan.cycles = []; plan.validUntilMs = null;
   plan.planId = planner.computePlanId(plan);
 }
@@ -344,7 +337,7 @@ export function buildEssShadowFlow() {
   inject('shadow-tibber-poll', 'Tibber poll every 5 minutes', 'POLL', true, '300');
   fn('shadow-config', 'LOCAL CONFIG: non-secret site limits', localConfig + embed('config') + configAdapter,
     [['shadow-router']], { initialize: "flow.set('essShadowGeneration', (flow.get('essShadowGeneration') || 0) + 1);\nflow.set('essShadow', null);" });
-  fn('shadow-router', 'Allowlisted inputs / ledger boot gate', routerAdapter,
+  fn('shadow-router', 'Allowlisted inputs / ledger boot gate', embed('session-observer') + routerAdapter,
     [['shadow-planner'], ['shadow-ledger-start'], ['shadow-tibber-request']]);
   for (const [key, serviceType, path] of inputs) {
     add(`shadow-input-${key}`, `victron-input-${serviceType}`, `SELECT SERVICE: ${key}`,
@@ -369,7 +362,7 @@ export function buildEssShadowFlow() {
   fn('shadow-tibber-response', 'Correlate / reduce HTTP envelope', embed('config', 'time-grid', 'tariff') + responseAdapter,
     [['shadow-planner']]);
   fn('shadow-planner', 'Shadow plan / durable session candidates',
-    embed('config', 'time-grid', 'telemetry', 'session-ledger', 'planner') + plannerAdapter,
+    embed('config', 'time-grid', 'telemetry', 'session-ledger', 'session-observer', 'planner') + plannerAdapter,
     [['shadow-ledger-write'], ['shadow-publish']]);
   // Core overwrite mode emits its output only after the write stream closes.
   add('shadow-ledger-write', 'file', 'Overwrite inactive slot and close', [['shadow-ledger-readback']], {

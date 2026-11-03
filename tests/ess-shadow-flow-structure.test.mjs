@@ -28,7 +28,7 @@ const validConfig = () => validateShadowConfig({ evPhases: 3, evPhaseIndexes: [0
 const record = (overrides = {}) => ({ schemaVersion: 2, sequence: 7,
   windowId: '2026-11-02@07:00[Europe/Berlin]', deadlineMs: DEADLINE,
   deliveredKwh: 2, lastSessionEnergyKwh: 2, lastSessionStartMs: NOW - 1_800_000,
-  disconnectedAtMs: null, connected: true, updatedAtMs: NOW - 1000, ...overrides });
+  disconnectedAtMs: null, connected: true, updatedAtMs: NOW - 300_000, ...overrides });
 const priceBody = () => ({ data: { viewer: { homes: [{ currentSubscription: { priceInfo: {
   today: Array.from({ length: 9 }, (_, i) => ({ total: 0.2,
     startsAt: new Date(NOW + i * 3_600_000).toISOString() })), tomorrow: [],
@@ -67,12 +67,13 @@ function boot(h, a = JSON.stringify(record()), b = null) {
   assert.equal(h.run('shadow-ledger-collect', response(requests[0], a)), null);
   return h.run('shadow-ledger-collect', response(requests[1], b));
 }
-function samples(h, energy = 2) {
+function samples(h, energy = 2, atMs = NOW, timer = 1800 + (atMs - NOW) / 1000) {
+  h.time(atMs);
   const values = { soc: 55, minSoc: 20, evStatus: 1, evMode: 0, evSetCurrent: 6,
     evMaxCurrent: 16, evCurrent: 0, evPower: 0, evL1Power: 0, evL2Power: 0,
-    evL3Power: 0, evSessionEnergy: energy, evSessionTime: 1800 };
+    evL3Power: 0, evSessionEnergy: energy, evSessionTime: timer };
   for (const [key, value] of Object.entries(values)) {
-    h.run('shadow-router', { event: { type: 'SAMPLE', key, value, observedAtMs: NOW } });
+    h.run('shadow-router', { event: { type: 'SAMPLE', key, value, observedAtMs: atMs } });
   }
 }
 function refreshSamples(h, atMs) {
@@ -89,6 +90,7 @@ function prices(h) {
 function ready() {
   const h = configured();
   boot(h);
+  samples(h);
   samples(h);
   prices(h);
   return h;
@@ -224,7 +226,7 @@ test('no plan, status, discovery or online availability precedes both ledger boo
   assert.equal(payloads(publish(h, h.run('shadow-planner', done))).filter(m => m.topic.startsWith('homeassistant/')).length, 0);
 });
 
-test('a valid ledger survives one corrupt slot and the highest sequence wins', () => {
+test('corrupt sibling blocks usable balance; two valid slots select the highest sequence', () => {
   for (const [a, b, slot, sequence] of [
     ['{torn', JSON.stringify(record()), 'b', 7],
     [JSON.stringify(record()), '{torn', 'a', 7],
@@ -232,9 +234,10 @@ test('a valid ledger survives one corrupt slot and the highest sequence wins', (
   ]) {
     const h = configured();
     boot(h, a, b);
-    assert.equal(h.runtime.ledger.ready, true);
-    assert.equal(h.runtime.ledger.slot, slot);
-    assert.equal(h.runtime.ledger.record.sequence, sequence);
+    const corrupt = a === '{torn' || b === '{torn';
+    assert.equal(h.runtime.ledger.ready, !corrupt);
+    assert.equal(h.runtime.ledger.slot, corrupt ? null : slot);
+    assert.equal(h.runtime.ledger.record?.sequence, corrupt ? undefined : sequence);
   }
 });
 
@@ -295,11 +298,12 @@ test('new ledgers persist their first observation and serialize concurrent chang
   const h = configured();
   boot(h, null, null);
   samples(h);
+  samples(h);
   prices(h);
   const first = h.run('shadow-planner', { event: { type: 'TICK' } })[0];
   assert.equal(first.filename, `${PREFIX}-a.json`);
   assert.equal(h.runtime.ledger.record, null);
-  samples(h, 3);
+  samples(h, 3, NOW + 150_000);
   assert.equal(h.run('shadow-planner', { event: { type: 'TICK' } })[0], null);
   h.run('shadow-ledger-verify', readback(first));
   const next = h.run('shadow-planner', { event: { type: 'LEDGER_SAVED' } })[0];
@@ -415,6 +419,7 @@ test('changed plans publish immediately and unchanged plans republish on the 60-
 
 test('window rollover waits for coherent sample timestamps without poisoning the ledger', () => {
   const h = ready();
+  settle(h, h.run('shadow-planner', { event: { type: 'TICK' } }));
   refreshSamples(h, DEADLINE - 1000);
   h.time(DEADLINE + 1000);
   const waiting = h.run('shadow-planner', { event: { type: 'TICK' } });
@@ -431,6 +436,7 @@ test('window rollover waits for coherent sample timestamps without poisoning the
 
 test('expired prices preserve the planner PRICE_STALE code and disappear from status readings', () => {
   const h = ready();
+  settle(h, h.run('shadow-planner', { event: { type: 'TICK' } }));
   refreshSamples(h, NOW + 600_001);
   const output = payloads(publish(h, h.run('shadow-planner', { event: { type: 'TICK' } })));
   assert.equal(output.find(m => m.topic.endsWith('/plan')).payload.reason, 'PRICE_STALE');
@@ -498,6 +504,25 @@ function disconnectedFour() {
   return h;
 }
 
+// Refreshing the old meter cannot prove its attribution to a new time generation.
+for (const order of ['SET', 'STE', 'EST', 'ETS', 'TSE', 'TES']) {
+  test(`shipping observer never persists eight for old4/new-time/new0.125: ${order}`, () => {
+    const h = disconnectedFour();
+    for (const key of order) {
+      const [name, value] = { S: ['evStatus', 1], E: ['evSessionEnergy', 4], T: ['evSessionTime', 1] }[key];
+      const out = sampleAndPlan(h, name, value, NOW + 5000);
+      assert.notEqual(out[0] && JSON.parse(out[0].payload).deliveredKwh, 8);
+      settle(h, out); assert.equal(h.runtime.ledger.record.deliveredKwh, 4);
+    }
+    settle(h, sampleAndPlan(h, 'evSessionEnergy', 0.125, NOW + 6000));
+    settle(h, sampleAndPlan(h, 'evSessionTime', 2, NOW + 6000));
+    assert.equal(h.runtime.ledger.record.deliveredKwh, 4);
+    settle(h, sampleAndPlan(h, 'evSessionEnergy', 0.125, NOW + 7000));
+    settle(h, sampleAndPlan(h, 'evSessionTime', 3, NOW + 7000));
+    assert.equal(h.runtime.ledger.record.deliveredKwh, 4.125);
+  });
+}
+
 // Catch premature acceptance of a cached meter and loss of a pending cohort at readback.
 for (const order of ['status-first', 'meter-time-first']) {
   test(`replug ${order} waits for a coherent session and converges without latching invalid`, () => {
@@ -509,6 +534,11 @@ for (const order of ['status-first', 'meter-time-first']) {
       settle(h, sampleAndPlan(h, key, value, NOW + 5000));
       assert.equal(h.runtime.ledger.ready, true);
       if (index < 2) assert.equal(h.runtime.ledger.record.connected, false);
+    }
+    // A status edge is not an independent second meter/time observation.
+    for (let second = 6; second <= 7; second++) {
+      settle(h, sampleAndPlan(h, 'evSessionEnergy', 0.125, NOW + second * 1000));
+      settle(h, sampleAndPlan(h, 'evSessionTime', second - 4, NOW + second * 1000));
     }
     assert.equal(h.runtime.ledger.record.connected, true);
     assert.equal(h.runtime.ledger.record.lastSessionEnergyKwh, 0.125);
@@ -532,6 +562,8 @@ test('replug cohort arriving during disconnect persistence survives exact readba
   assert.equal(h.runtime.ledger.record.connected, false);
   settle(h, sampleAndPlan(h, 'evSessionEnergy', 0.125, NOW + 5000));
   settle(h, sampleAndPlan(h, 'evSessionTime', 0, NOW + 5000));
+  settle(h, sampleAndPlan(h, 'evSessionEnergy', 0.125, NOW + 6000));
+  settle(h, sampleAndPlan(h, 'evSessionTime', 1, NOW + 6000));
   assert.equal(h.runtime.ledger.ready, true);
   assert.equal(h.runtime.ledger.record.connected, true);
   assert.equal(h.runtime.ledger.record.deliveredKwh, 2.125);
@@ -543,6 +575,10 @@ test('a coherent meter regression in one continuously connected session fails cl
   for (const [key, value] of [['evSessionEnergy', 1], ['evSessionTime', 1805], ['evStatus', 1]]) {
     settle(h, sampleAndPlan(h, key, value, NOW + 5000));
   }
+  assert.equal(h.runtime.ledger.ready, true);
+  assert.equal(h.runtime.view.plan.status, 'PLAN_INVALID');
+  settle(h, sampleAndPlan(h, 'evSessionEnergy', 1, NOW + 6000));
+  settle(h, sampleAndPlan(h, 'evSessionTime', 1806, NOW + 6000));
   assert.equal(h.runtime.ledger.ready, false);
   assert.equal(h.runtime.ledger.record.deliveredKwh, 2);
   assert.equal(h.runtime.view.plan.reason, 'SESSION_LEDGER_INVALID');
@@ -556,15 +592,17 @@ test('a refreshed old session on reconnect remains provisional until reset evide
   }
   assert.equal(h.runtime.ledger.ready, true);
   assert.equal(h.runtime.ledger.record.connected, false);
-  assert.equal(h.runtime.view.plan.reason, 'SESSION_LEDGER_INVALID');
+  assert.equal(h.runtime.view.plan.reason, 'SESSION_BOUNDARY_PENDING');
   settle(h, sampleAndPlan(h, 'evSessionEnergy', 0.125, NOW + 6000));
   settle(h, sampleAndPlan(h, 'evSessionTime', 1, NOW + 6000));
+  settle(h, sampleAndPlan(h, 'evSessionEnergy', 0.125, NOW + 7000));
+  settle(h, sampleAndPlan(h, 'evSessionTime', 2, NOW + 7000));
   assert.equal(h.runtime.ledger.ready, true);
   assert.equal(h.runtime.ledger.record.connected, true);
   assert.equal(h.runtime.ledger.record.deliveredKwh, 4.125);
 });
 
-test('restart during a pending reconnect recovers from durable disconnect identity', () => {
+test('restart during a pending reconnect preserves total but cannot prove missing old tails', () => {
   const before = disconnectedFour();
   settle(before, sampleAndPlan(before, 'evStatus', 1, NOW + 5000));
   const h = configured();
@@ -575,12 +613,73 @@ test('restart during a pending reconnect recovers from durable disconnect identi
   settle(h, h.run('shadow-planner', { event: { type: 'TICK' } }));
   assert.equal(h.runtime.ledger.ready, true);
   assert.equal(h.runtime.ledger.record.connected, false);
-  assert.equal(h.runtime.view.plan.reason, 'SESSION_LEDGER_INVALID');
+  assert.equal(h.runtime.view.plan.reason, 'SESSION_RESTART_UNCERTAIN');
   settle(h, sampleAndPlan(h, 'evSessionEnergy', 0.125, NOW + 125_000));
   settle(h, sampleAndPlan(h, 'evSessionTime', 120, NOW + 125_000));
+  settle(h, sampleAndPlan(h, 'evSessionEnergy', 0.125, NOW + 126_000));
+  settle(h, sampleAndPlan(h, 'evSessionTime', 121, NOW + 126_000));
   assert.equal(h.runtime.ledger.ready, true);
-  assert.equal(h.runtime.ledger.record.deliveredKwh, 4.125);
+  assert.equal(h.runtime.ledger.record.deliveredKwh, 4);
+  assert.equal(h.runtime.view.plan.reason, 'SESSION_RESTART_UNCERTAIN');
+});
+
+test('zero-energy/time-zero waiting permits a future plan with explicitly unknown identity', () => {
+  const h = configured(); boot(h, null, null); samples(h, 0, NOW, 0); prices(h);
+  settle(h, h.run('shadow-planner', { event: { type: 'TICK' } }));
+  assert.equal(h.runtime.ledger.record.lastSessionStartMs, null);
+  settle(h, sampleAndPlan(h, 'evSessionEnergy', 0, NOW + 5000));
+  settle(h, sampleAndPlan(h, 'evSessionTime', 0, NOW + 5000));
   assert.equal(h.runtime.view.plan.status, 'PLAN_VALID');
+  assert.ok(h.runtime.view.plan.cycles.length > 0);
+  assert.equal(h.runtime.ledger.record.lastSessionStartMs, null);
+});
+test('disconnect/reconnect during connected energy I/O survives stale and duplicate callbacks', () => {
+  const h = ready(); settle(h, h.run('shadow-planner', { event: { type: 'TICK' } }));
+  samples(h, 3); const write = h.run('shadow-planner', { event: { type: 'TICK' } })[0];
+  sampleAndPlan(h, 'evStatus', 0, NOW + 1000);
+  sampleAndPlan(h, 'evStatus', 1, NOW + 5000);
+  assert.equal(h.run('shadow-ledger-verify', { ...readback(write), requestId: 'stale' }), null);
+  settle(h, h.run('shadow-planner', h.run('shadow-ledger-verify', readback(write))));
+  assert.equal(h.run('shadow-ledger-verify', readback(write)), null);
+  assert.equal(h.runtime.ledger.record.connected, false);
+  for (const second of [6, 7]) {
+    settle(h, sampleAndPlan(h, 'evSessionEnergy', 0.125, NOW + second * 1000));
+    settle(h, sampleAndPlan(h, 'evSessionTime', second - 4, NOW + second * 1000));
+  }
+  assert.equal(h.runtime.ledger.record.deliveredKwh, 3.125);
+});
+
+test('shipping observer preserves unresolved tail after status reconnect instead of publishing4.125', () => {
+  const h = disconnectedFour();
+  settle(h, sampleAndPlan(h, 'evStatus', 1, NOW + 5000));
+  settle(h, sampleAndPlan(h, 'evSessionEnergy', 4.1, NOW + 6000));
+  settle(h, sampleAndPlan(h, 'evSessionTime', 1806, NOW + 6000));
+  for (const second of [7, 8]) {
+    settle(h, sampleAndPlan(h, 'evSessionEnergy', 0.125, NOW + second * 1000));
+    settle(h, sampleAndPlan(h, 'evSessionTime', second - 4, NOW + second * 1000));
+  }
+  assert.equal(h.runtime.ledger.record.deliveredKwh, 4);
+  assert.equal(h.runtime.view.plan.reason, 'SESSION_BOUNDARY_PENDING');
+  const restarted = configured(); boot(restarted, JSON.stringify(h.runtime.ledger.record));
+  samples(restarted, 0.125, NOW + 10_000, 6); samples(restarted, 0.125, NOW + 11_000, 7); prices(restarted);
+  settle(restarted, restarted.run('shadow-planner', { event: { type: 'TICK' } }));
+  assert.equal(restarted.runtime.ledger.record.deliveredKwh, 4);
+  assert.equal(restarted.runtime.view.plan.reason, 'SESSION_RESTART_UNCERTAIN');
+});
+
+test('shipping observer confirms delayed old tail after reconnect and then totals4.225', () => {
+  const h = disconnectedFour();
+  settle(h, sampleAndPlan(h, 'evStatus', 1, NOW + 5000));
+  for (const second of [6, 7]) {
+    settle(h, sampleAndPlan(h, 'evSessionEnergy', 4.1, NOW + second * 1000));
+    settle(h, sampleAndPlan(h, 'evSessionTime', 1800 + second, NOW + second * 1000));
+  }
+  assert.equal(h.runtime.ledger.record.deliveredKwh, 4.1);
+  for (const second of [8, 9]) {
+    settle(h, sampleAndPlan(h, 'evSessionEnergy', 0.125, NOW + second * 1000));
+    settle(h, sampleAndPlan(h, 'evSessionTime', second - 4, NOW + second * 1000));
+  }
+  assert.equal(h.runtime.ledger.record.deliveredKwh, 4.225);
 });
 
 // Catch an unchanged semantic ID hiding a newly extended validity deadline.

@@ -13,6 +13,7 @@ const finite = value => typeof value === 'number' && Number.isFinite(value);
 const timeSampleAt = observation => observation.sessionTimeObservedAtMs ?? observation.observedAtMs;
 const connectionAt = observation => observation.connectionObservedAtMs ?? observation.observedAtMs;
 const sessionStart = observation => timeSampleAt(observation) - observation.sessionTimeSeconds * 1000;
+const possibleEnergy = elapsedMs => 26 * (Math.max(0, elapsedMs) + 30_000) / 3_600_000 + 0.01 + 1e-12;
 
 function validRecord(record) {
   return object(record) && Object.keys(record).length === RECORD_KEYS.length &&
@@ -21,7 +22,7 @@ function validRecord(record) {
     identity(record.windowId) && timestamp(record.deadlineMs) && timestamp(record.updatedAtMs) &&
     record.updatedAtMs < record.deadlineMs && typeof record.connected === 'boolean' &&
     energy(record.deliveredKwh) && energy(record.lastSessionEnergyKwh) &&
-    (record.lastSessionStartMs === null ? !record.connected :
+    (record.lastSessionStartMs === null ? (!record.connected || record.lastSessionEnergyKwh === 0) :
       finite(record.lastSessionStartMs) && record.lastSessionStartMs <= record.updatedAtMs) &&
     (record.connected ? record.disconnectedAtMs === null :
       timestamp(record.disconnectedAtMs) && record.disconnectedAtMs <= record.updatedAtMs);
@@ -50,13 +51,16 @@ export function createSessionRecord(observation) {
   if (observation.connected && sessionStartMs < observation.windowStartMs && observation.sessionEnergyKwh > 0) {
     return { ok: false, code: 'SESSION_BASELINE_AMBIGUOUS' };
   }
+  if (observation.connected && observation.sessionEnergyKwh > possibleEnergy(observation.observedAtMs - sessionStartMs)) {
+    return { ok: false, code: 'SESSION_ENERGY_JUMP' };
+  }
   return {
     ok: true, code: 'SESSION_CREATED',
     record: {
       schemaVersion: 2, sequence: 1, windowId: observation.windowId, deadlineMs: observation.deadlineMs,
       deliveredKwh: observation.connected ? zero(observation.sessionEnergyKwh) : 0,
       lastSessionEnergyKwh: zero(observation.sessionEnergyKwh), connected: observation.connected,
-      lastSessionStartMs: observation.connected ? sessionStartMs : null,
+      lastSessionStartMs: observation.connected && observation.sessionEnergyKwh > 0 ? sessionStartMs : null,
       disconnectedAtMs: observation.connected ? null : connectionAt(observation),
       updatedAtMs: observation.observedAtMs,
     },
@@ -74,7 +78,7 @@ export function advanceSessionRecord(previous, observation) {
       (rollover && (observation.deadlineMs <= previous.deadlineMs || observation.windowStartMs < previous.deadlineMs))) {
     return fail('SESSION_WINDOW_INVALID');
   }
-  if (!rollover && previous.connected && observation.connected &&
+  if (previous.connected && observation.connected &&
       observation.sessionEnergyKwh < previous.lastSessionEnergyKwh) {
     return fail('SESSION_ENERGY_REGRESSION');
   }
@@ -88,15 +92,27 @@ export function advanceSessionRecord(previous, observation) {
       (previous.lastSessionStartMs !== null && startMs <= previous.lastSessionStartMs + SESSION_CLOCK_SLOP_MS))) {
     return fail('SESSION_BASELINE_AMBIGUOUS');
   }
-  if (previous.connected && observation.connected && !sameSession) return fail('SESSION_BASELINE_AMBIGUOUS');
+  const neutral = observation.accountingNeutral === true &&
+    observation.sessionEnergyKwh === previous.lastSessionEnergyKwh;
+  const firstIdentity = previous.connected && previous.lastSessionStartMs === null &&
+    previous.lastSessionEnergyKwh === 0 && observation.sessionEnergyKwh > 0;
+  if (previous.connected && observation.connected && !sameSession && !neutral && !firstIdentity) return fail('SESSION_BASELINE_AMBIGUOUS');
+  if (!observation.connected &&
+      observation.sessionEnergyKwh > previous.lastSessionEnergyKwh && !sameSession) return fail('SESSION_BOUNDARY_PENDING');
   const delta = reconnect ? observation.sessionEnergyKwh :
-    previous.connected ? Math.max(0, observation.sessionEnergyKwh - previous.lastSessionEnergyKwh) : 0;
-  const deliveredKwh = rollover ? 0 : zero(previous.deliveredKwh + delta);
+    Math.max(0, observation.sessionEnergyKwh - previous.lastSessionEnergyKwh);
+  const newIdentity = reconnect || firstIdentity;
+  const elapsedMs = newIdentity ? observation.observedAtMs - startMs : observation.observedAtMs - previous.updatedAtMs;
+  if (delta > possibleEnergy(elapsedMs)) return fail('SESSION_ENERGY_JUMP');
+  if (rollover && !newIdentity && delta > 0) return fail('SESSION_WINDOW_AMBIGUOUS');
+  if (rollover && newIdentity && startMs < observation.windowStartMs && delta > 0) return fail('SESSION_WINDOW_AMBIGUOUS');
+  const deliveredKwh = rollover ? (newIdentity ? zero(observation.sessionEnergyKwh) : 0) : zero(previous.deliveredKwh + delta);
   // Disconnected telemetry can already contain a new meter generation. Retain
   // the old identity/baseline until a connected observation proves the boundary.
   const lastSessionEnergyKwh = observation.connected || rollover ? zero(observation.sessionEnergyKwh) :
-    previous.connected ? Math.max(previous.lastSessionEnergyKwh, observation.sessionEnergyKwh) : previous.lastSessionEnergyKwh;
-  const lastSessionStartMs = reconnect ? startMs : previous.lastSessionStartMs;
+    Math.max(previous.lastSessionEnergyKwh, observation.sessionEnergyKwh);
+  const lastSessionStartMs = reconnect || firstIdentity ?
+    (observation.sessionEnergyKwh === 0 ? null : startMs) : previous.lastSessionStartMs;
   const disconnectedAtMs = observation.connected ? null :
     previous.connected ? connectionAt(observation) : previous.disconnectedAtMs;
   if (!energy(deliveredKwh)) return fail('SESSION_ENERGY_INVALID');
@@ -140,6 +156,7 @@ export function decodeSessionSlot(raw, slot) {
 /** Select decoded slots; equal sequence numbers may never describe different state. */
 export function selectLatestSessionSlot(a, b) {
   const errors = [...a.errors, ...b.errors];
+  if (a.kind === 'invalid' || b.kind === 'invalid') return { kind: 'invalid', errors };
   const valid = [a, b].filter(result => result.kind === 'valid');
   if (valid.length === 0) return { kind: errors.length ? 'invalid' : 'none', errors };
   if (valid.length === 2 && a.record.sequence === b.record.sequence &&
