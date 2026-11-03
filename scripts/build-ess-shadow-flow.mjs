@@ -21,7 +21,8 @@ const dependencies = {
   config: '',
   telemetry: 'const { validateShadowConfig } = config;',
   'time-grid': 'const { PRODUCT_RULES } = config;',
-  tariff: '', 'session-ledger': '', 'session-observer': '', 'mqtt-payload': '',
+  tariff: '', 'session-ledger': '',
+  'session-observer': 'const { advanceSessionRecord, createSessionRecord } = sessionLedger;', 'mqtt-payload': '',
   planner: 'const { PRODUCT_RULES, validateShadowConfig } = config;\n' +
     'const { nextMobilityWindow } = timeGrid;\nconst { encodeSessionRecord } = sessionLedger;',
 };
@@ -54,7 +55,8 @@ if (!rt) {
     started: false, booted: false, announced: false, bootReads: {}, samples: {},
     sampleSerial: 0, observer: null, sessionPending: true, sessionReason: null,
     ledger: { ready: false, record: null, slot: null }, io: null, httpPending: null,
-    tariff: null, view: null, lastPlanId: null,
+    tariff: null, view: null, lastPlanId: null, brokerConnected: null,
+    lastStatusPublishedAtMs: null, lastStatusInvalid: null, lastOrdinaryWriteAtMs: null,
     lastPlanPublishedAtMs: null, lastPlanValidUntilMs: null, prefix: null };
 }
 rt.config = config.validateShadowConfig({
@@ -158,7 +160,7 @@ const snapshot = telemetry.normalizeTelemetry(rt.samples, nowMs, rt.config.confi
 if (rt.prefix !== rt.config.config.sessionFilePrefix) { rt.ledger.ready = false; rt.io = null; }
 let write = null;
 if (rt.ledger.ready && snapshot.ok && !rt.io) {
-  const evaluated = sessionObserver.evaluateSessionObserver(rt.observer, rt.ledger.record, window, nowMs);
+  const evaluated = sessionObserver.refreshUnissuedSessionOffer(rt.observer, rt.ledger.record, window, nowMs);
   rt.observer = evaluated.state;
   rt.sessionPending = evaluated.pending;
   rt.sessionReason = evaluated.reason;
@@ -172,15 +174,19 @@ if (rt.ledger.ready && snapshot.ok && !rt.io) {
       rt.sessionReason = candidate.code;
       // Attribution uncertainty is retryable, but never rebases the durable sum.
       if (!['SESSION_BASELINE_AMBIGUOUS', 'SESSION_BOUNDARY_PENDING', 'SESSION_WINDOW_AMBIGUOUS'].includes(candidate.code)) rt.ledger.ready = false;
-      else rt.observer = { ...rt.observer, proposal: null, continuity: false, boundary: true };
     }
     if (candidate.ok && (!rt.ledger.record || candidate.changed)) {
-      const slot = sessionLedger.nextSessionSlot(rt.ledger.slot);
-      rt.io = { id: rt.generation + ':' + (++rt.serial), generation: rt.generation,
-        slot, record: candidate.record, bytes: sessionLedger.encodeSessionRecord(candidate.record),
-        filename: rt.prefix + '-' + slot + '.json' };
-      write = { filename: rt.io.filename, payload: rt.io.bytes,
-        requestId: rt.io.id, generation: rt.generation };
+      rt.sessionPending = true;
+      const due = rt.lastOrdinaryWriteAtMs === null || nowMs - rt.lastOrdinaryWriteAtMs >= 10000;
+      if (evaluated.flushRequired || due) {
+        const slot = sessionLedger.nextSessionSlot(rt.ledger.slot);
+        rt.io = { id: rt.generation + ':' + (++rt.serial), generation: rt.generation,
+          slot, record: candidate.record, bytes: sessionLedger.encodeSessionRecord(candidate.record),
+          filename: rt.prefix + '-' + slot + '.json' };
+        write = { filename: rt.io.filename, payload: rt.io.bytes,
+          requestId: rt.io.id, generation: rt.generation };
+        rt.lastOrdinaryWriteAtMs = nowMs;
+      }
     }
   }
 }
@@ -211,12 +217,13 @@ const renew = Number.isFinite(rt.lastPlanValidUntilMs) &&
 const periodic = rt.lastPlanPublishedAtMs === null ||
   nowMs - rt.lastPlanPublishedAtMs >= ${runtimePublishPolicy().planEverySeconds * 1000};
 const intents = [];
-if (!rt.ledger.ready) intents.push({ kind: 'PLAN' });
+if (msg.event.type === 'BROKER_CONNECTED') intents.push({ kind: 'CONNECTED' });
+const publishPlan = changed || renew || periodic || ['PLAN_TICK', 'BROKER_CONNECTED'].includes(msg.event.type);
+if (!rt.ledger.ready) { if (publishPlan) intents.push({ kind: 'PLAN' }); }
 else {
   if (msg.event.type === 'BOOT') intents.push({ kind: 'BOOT' });
-  if (msg.event.type === 'BROKER_CONNECTED') intents.push({ kind: 'AVAILABILITY' });
   intents.push({ kind: 'STATUS' });
-  if (changed || renew || periodic || msg.event.type === 'PLAN_TICK') intents.push({ kind: 'PLAN' });
+  if (publishPlan) intents.push({ kind: 'PLAN' });
   if (changed) intents.push({ kind: 'EVENT', code: plan.status === 'PLAN_INVALID' ? 'PLAN_INVALID' : 'PLAN_CHANGED' });
 }
 rt.lastPlanId = plan.planId;
@@ -244,7 +251,8 @@ return { event: { type: exact ? 'LEDGER_SAVED' : 'TICK' } };
 
 const publishAdapter = `
 const rt = flow.get('essShadow');
-if (!rt?.booted || !rt.view || (!rt.ledger.ready && msg.kind !== 'PLAN')) return null;
+if (!rt?.booted || !rt.view || rt.brokerConnected === false ||
+    (!rt.ledger.ready && !['PLAN', 'CONNECTED'].includes(msg.kind))) return null;
 const runtime = [], retained = [], debug = [];
 const discovery = mqttPayload.buildDiscoveryMessages();
 const allowed = new Set(['ess_control/cerbo/status', 'ess_control/cerbo/plan', 'ess_control/cerbo/event',
@@ -256,7 +264,14 @@ const send = (topic, payload, retain) => {
 };
 const event = code => mqttPayload.buildEventPayload({ code, atMs: rt.view.nowMs, planId: rt.view.plan.planId });
 try {
-  if (msg.kind === 'STATUS') send('ess_control/cerbo/status', mqttPayload.buildStatusPayload(rt.view), false);
+  if (msg.kind === 'STATUS') {
+    const payload = mqttPayload.buildStatusPayload(rt.view);
+    const invalid = payload.availability === 'offline';
+    const due = rt.lastStatusPublishedAtMs === null || rt.view.nowMs - rt.lastStatusPublishedAtMs >= 10000;
+    if (!due && !(invalid && rt.lastStatusInvalid === false)) return null;
+    send('ess_control/cerbo/status', payload, false);
+    rt.lastStatusPublishedAtMs = rt.view.nowMs; rt.lastStatusInvalid = invalid;
+  }
   else if (msg.kind === 'PLAN') {
     send('ess_control/cerbo/plan', mqttPayload.buildPlanPayload(rt.view.plan), false);
     rt.lastPlanPublishedAtMs = rt.view.nowMs;
@@ -266,7 +281,7 @@ try {
     const payload = event(msg.code);
     send('ess_control/cerbo/event', payload, false);
     debug.push({ payload });
-  } else if (msg.kind === 'BOOT' && !rt.announced) {
+  } else if ((msg.kind === 'BOOT' && !rt.announced) || msg.kind === 'CONNECTED') {
     for (const message of discovery) send(message.topic, message.payload, true);
     const availability = mqttPayload.buildAvailabilityMessage(true);
     send(availability.topic, availability.payload, true);
@@ -310,8 +325,12 @@ if (Object.hasOwn(inputKeys, source) && (msg.error || msg.status?.fill === 'red'
   flow.set('essShadow', rt);
   return { event: { type: 'TELEMETRY_INVALID' } };
 }
-if (['shadow-mqtt-runtime', 'shadow-mqtt-retained'].includes(source) && !msg.error && msg.status?.fill === 'green') {
-  return { event: { type: 'BROKER_CONNECTED' } };
+if (['shadow-mqtt-runtime', 'shadow-mqtt-retained'].includes(source)) {
+  const connected = !msg.error && msg.status?.fill === 'green';
+  const changed = connected && !rt.brokerConnected;
+  rt.brokerConnected = connected;
+  flow.set('essShadow', rt);
+  return changed ? { event: { type: 'BROKER_CONNECTED' } } : null;
 }
 return null;
 `;
@@ -337,7 +356,7 @@ export function buildEssShadowFlow() {
   inject('shadow-tibber-poll', 'Tibber poll every 5 minutes', 'POLL', true, '300');
   fn('shadow-config', 'LOCAL CONFIG: non-secret site limits', localConfig + embed('config') + configAdapter,
     [['shadow-router']], { initialize: "flow.set('essShadowGeneration', (flow.get('essShadowGeneration') || 0) + 1);\nflow.set('essShadow', null);" });
-  fn('shadow-router', 'Allowlisted inputs / ledger boot gate', embed('session-observer') + routerAdapter,
+  fn('shadow-router', 'Allowlisted inputs / ledger boot gate', embed('session-ledger', 'session-observer') + routerAdapter,
     [['shadow-planner'], ['shadow-ledger-start'], ['shadow-tibber-request']]);
   for (const [key, serviceType, path] of inputs) {
     add(`shadow-input-${key}`, `victron-input-${serviceType}`, `SELECT SERVICE: ${key}`,

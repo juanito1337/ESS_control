@@ -59,8 +59,8 @@ test('discovery exposes display entities and no command surface', () => {
     assert.equal(config.unique_id, `ess_control_cerbo_${name}`);
     assert.equal(config.state_topic, name === 'future_cycles' ? 'ess_control/cerbo/plan' : 'ess_control/cerbo/status');
     assert.equal(config.value_template, name === 'ev_connected'
-      ? "{{ 'ON' if value_json.ev_connected else 'OFF' }}" : `{{ value_json.${field} }}`);
-    assert.equal(config.availability_topic, 'ess_control/cerbo/availability');
+      ? "{{ 'ON' if value_json.ev_connected == true else 'OFF' if value_json.ev_connected == false else 'None' }}" : `{{ value_json.${field} }}`);
+    if (name !== 'ev_connected') assert.equal(config.availability_topic, 'ess_control/cerbo/availability');
   }
   assert.equal(messages[0].payload.payload_on, 'ON');
   assert.equal(messages[0].payload.payload_off, 'OFF');
@@ -70,6 +70,25 @@ test('discovery exposes display entities and no command surface', () => {
     m.payload.availability_topic, m.payload.json_attributes_topic].filter(Boolean));
   assert.ok(topics.every(topic => !/command|\/set|\/start|\/stop|subscription/i.test(topic)));
   assert.throws(() => buildDiscoveryMessages('token-value/command'), /prefix/i);
+});
+
+test('unknown EV state uses documented combined availability rather than mapping null to OFF', () => {
+  const config = buildDiscoveryMessages()[0].payload;
+  assert.equal(config.availability_topic, undefined);
+  assert.equal(config.availability_mode, 'all');
+  assert.deepEqual(config.availability, [
+    { topic: 'ess_control/cerbo/availability' },
+    { topic: 'ess_control/cerbo/status', value_template: '{{ value_json.telemetry_availability }}' },
+  ]);
+  for (const snapshot of [null, { ...telemetry, ok: false }, { ...telemetry, observedAtMs: NOW - 30001 }]) {
+    const status = buildStatusPayload({ ...input, telemetry: snapshot });
+    assert.equal(status.ev_connected, null);
+    assert.equal(status.telemetry_availability, 'offline');
+  }
+  const disconnected = buildStatusPayload({ ...input, tariff: null, telemetry: { ...telemetry,
+    evcs: { ...telemetry.evcs, connected: false, state: 'DISCONNECTED' } } });
+  assert.equal(disconnected.ev_connected, false);
+  assert.equal(disconnected.telemetry_availability, 'online');
 });
 
 test('status and plan recursively exclude secrets and service identifiers', () => {
@@ -86,7 +105,7 @@ test('status and plan recursively exclude secrets and service identifiers', () =
   const json = JSON.stringify([buildStatusPayload(hostileInput), buildPlanPayload(hostilePlan)]);
   for (const word of forbidden) assert.equal(json.includes(word), false, word);
   assert.deepEqual(Object.keys(buildStatusPayload(input)).sort(), [
-    'schema_version', 'observed_at', 'availability', 'control_owner', 'plan_status', 'reason',
+    'schema_version', 'observed_at', 'availability', 'telemetry_availability', 'control_owner', 'plan_status', 'reason',
     'ev_connected', 'ev_state', 'ev_mode', 'ev_power_kw', 'ev_current_a', 'ev_session_energy_kwh',
     'battery_soc', 'min_soc', 'current_price_eur_per_kwh', 'next_start', 'next_end',
     'target_kwh', 'missing_kwh', 'telemetry_age_s', 'price_age_s',
@@ -112,7 +131,7 @@ test('availability is retained and display entities expire after missed publishe
 test('status projects typed telemetry with ISO times and independently derived ages', () => {
   assert.deepEqual(buildStatusPayload({ ...input,
     telemetry: { ...telemetry, maxAgeMs: 999999 }, tariff: { ...tariff, ageMs: 999999 } }), {
-    schema_version: 1, observed_at: '2026-11-01T12:00:00.000Z', availability: 'online',
+    schema_version: 1, observed_at: '2026-11-01T12:00:00.000Z', availability: 'online', telemetry_availability: 'online',
     control_owner: 'EXTERNAL_OR_NONE', plan_status: 'PLAN_VALID', reason: 'CHEAPEST_BELOW_CAP',
     ev_connected: true, ev_state: 'CHARGING', ev_mode: 'MANUAL', ev_power_kw: 6.912,
     ev_current_a: 10.123, ev_session_energy_kwh: 8.275, battery_soc: 74.123, min_soc: 20,

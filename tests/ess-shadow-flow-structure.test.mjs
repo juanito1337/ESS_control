@@ -407,7 +407,7 @@ test('changed plans publish immediately and unchanged plans republish on the 60-
   assert.equal(first.filter(m => m.topic.endsWith('/plan')).length, 1);
   const next = payloads(publish(h, h.run('shadow-planner', { event: { type: 'TICK' } })));
   assert.equal(next.filter(m => m.topic.endsWith('/plan')).length, 0);
-  assert.equal(next.filter(m => m.topic.endsWith('/status')).length, 1);
+  assert.equal(next.filter(m => m.topic.endsWith('/status')).length, 0);
   const periodic = payloads(publish(h, h.run('shadow-planner', { event: { type: 'PLAN_TICK' } })));
   assert.equal(periodic.filter(m => m.topic.endsWith('/plan')).length, 1);
   h.runtime.tariff.intervals[0].totalEurPerKwh = 0.25;
@@ -415,6 +415,149 @@ test('changed plans publish immediately and unchanged plans republish on the 60-
   assert.equal(changed.filter(m => m.topic.endsWith('/plan')).length, 1);
   assert.notEqual(changed.find(m => m.topic.endsWith('/plan')).payload.plan_id,
     first.find(m => m.topic.endsWith('/plan')).payload.plan_id);
+});
+
+test('broker reconnect republishes eleven definitions once across shared-output green statuses', () => {
+  const h = ready(); publish(h, h.run('shadow-planner', { event: { type: 'BOOT' } }));
+  const status = (source, fill) => h.run('shadow-io-error', { payload: 'secret', headers: { secret: true },
+    status: { source: { id: source }, fill, text: 'secret' } });
+  for (let connection = 0; connection < 2; connection++) {
+    if (connection) status('shadow-mqtt-runtime', 'red');
+    const connected = status('shadow-mqtt-retained', 'green');
+    assert.deepEqual(connected, { event: { type: 'BROKER_CONNECTED' } });
+    const messages = payloads(publish(h, h.run('shadow-planner', connected)));
+    assert.equal(messages.filter(m => m.topic.startsWith('homeassistant/')).length, 11);
+    assert.ok(messages.some(m => m.topic.endsWith('/availability') && m.payload === 'online'));
+    assert.equal(JSON.stringify(messages).includes('secret'), false);
+    for (let repeat = 0; repeat < 20; repeat++) {
+      assert.equal(status(repeat % 2 ? 'shadow-mqtt-runtime' : 'shadow-mqtt-retained', 'green'), null);
+    }
+  }
+});
+test('broker connection restores discovery even when storage is invalid', () => {
+  const h = configured(); const booted = boot(h, '{corrupt', null);
+  publish(h, h.run('shadow-planner', booted));
+  const connected = h.run('shadow-io-error', { status: { source: { id: 'shadow-mqtt-runtime' }, fill: 'green' } });
+  const output = payloads(publish(h, h.run('shadow-planner', connected)));
+  assert.equal(output.filter(m => m.topic.startsWith('homeassistant/')).length, 11);
+  assert.equal(h.runtime.view.plan.status, 'PLAN_INVALID');
+});
+test('unchanged invalid storage state does not emit a plan on every input', () => {
+  const h = configured(); const booted = boot(h, '{corrupt', null);
+  const output = [...publish(h, h.run('shadow-planner', booted))];
+  for (let i = 0; i < 13; i++) output.push(...publish(h, h.run('shadow-planner', { event: { type: 'TICK' } })));
+  assert.equal(output.filter(m => m.topic?.endsWith('/plan')).length, 1);
+});
+test('stale and future-dated telemetry publish unknown connection with unavailable telemetry', () => {
+  for (const clock of [NOW + 30001, NOW - 1]) {
+    const h = ready(); publish(h, h.run('shadow-planner', { event: { type: 'TICK' } }));
+    h.time(clock);
+    const output = payloads(publish(h, h.run('shadow-planner', { event: { type: 'TICK' } })));
+    const status = output.find(m => m.topic.endsWith('/status')).payload;
+    assert.equal(status.ev_connected, null);
+    assert.equal(status.telemetry_availability, 'offline');
+    assert.equal(h.runtime.view.plan.status, 'PLAN_INVALID');
+    assert.equal(h.run('shadow-planner', { event: { type: 'TICK' } })[0], null);
+  }
+});
+test('stalled IO retains its immutable candidate and bounds evidence with an explicit fault', () => {
+  const h = ready(); samples(h, 2.01, NOW + 1000);
+  const write = h.run('shadow-planner', { event: { type: 'TICK' } })[0];
+  const frozen = plain(h.runtime.io);
+  for (let i = 0; i < 200; i++) sampleAndPlan(h, 'evStatus', i % 2, NOW + 2000 + i);
+  assert.deepEqual(plain(h.runtime.io), frozen);
+  assert.ok(h.runtime.observer.events.length <= 128);
+  assert.equal(h.runtime.observer.fault, 'SESSION_EVIDENCE_OVERFLOW');
+  const result = h.run('shadow-planner', h.run('shadow-ledger-verify', readback(write)));
+  assert.equal(result[0], null);
+  assert.equal(h.runtime.ledger.record.deliveredKwh, 2.01);
+  assert.equal(h.runtime.view.plan.status, 'PLAN_INVALID');
+});
+test('known broker outage emits no queued publications and reconnect publishes the current plan', () => {
+  const h = ready(); publish(h, h.run('shadow-planner', { event: { type: 'BOOT' } }));
+  h.run('shadow-io-error', { status: { source: { id: 'shadow-mqtt-runtime' }, fill: 'red' } });
+  const messages = [];
+  for (let second = 10; second <= 120; second += 10) {
+    refreshSamples(h, NOW + second * 1000);
+    messages.push(...publish(h, h.run('shadow-planner', { event: { type: 'TICK' } })));
+  }
+  assert.equal(messages.length, 0);
+  const connected = h.run('shadow-io-error', { status: { source: { id: 'shadow-mqtt-runtime' }, fill: 'green' } });
+  const restored = payloads(publish(h, h.run('shadow-planner', connected)));
+  assert.equal(restored.filter(m => m.topic.startsWith('homeassistant/')).length, 11);
+  assert.equal(restored.filter(m => m.topic.endsWith('/plan')).length, 1);
+  assert.equal(restored.find(m => m.topic.endsWith('/plan')).payload.created_at, new Date(NOW + 120000).toISOString());
+});
+test('thirteen unchanged samples emit one status per ten seconds without invalid plan churn', () => {
+  const h = ready();
+  h.runtime.tariff.intervals[0].totalEurPerKwh = 0.4; // Keep the semantic future schedule unchanged.
+  const first = payloads(publish(h, h.run('shadow-planner', { event: { type: 'TICK' } })));
+  assert.equal(first.filter(m => m.topic.endsWith('/status')).length, 1);
+  const messages = [];
+  for (const [key, sample] of Object.entries(h.runtime.samples)) {
+    messages.push(...payloads(publish(h, sampleAndPlan(h, key, sample.value, NOW + 1000))));
+  }
+  assert.equal(messages.filter(m => m.topic.endsWith('/status')).length, 0);
+  assert.equal(messages.filter(m => m.topic.endsWith('/plan')).length, 0);
+  refreshSamples(h, NOW + 10000);
+  assert.equal(payloads(publish(h, h.run('shadow-planner', { event: { type: 'TICK' } })))
+    .filter(m => m.topic.endsWith('/status')).length, 1);
+});
+test('status allows one immediate invalid transition and reports recovery at next interval', () => {
+  const h = ready(); publish(h, h.run('shadow-planner', { event: { type: 'TICK' } }));
+  h.time(NOW + 1000);
+  const failed = h.run('shadow-io-error', { error: { source: { id: 'shadow-input-evStatus' } } });
+  const invalid = payloads(publish(h, h.run('shadow-planner', failed)));
+  assert.equal(invalid.filter(m => m.topic.endsWith('/status')).length, 1);
+  assert.equal(invalid.find(m => m.topic.endsWith('/status')).payload.ev_connected, null);
+  assert.equal(payloads(publish(h, h.run('shadow-planner', failed))).filter(m => m.topic.endsWith('/status')).length, 0);
+  samples(h, 2, NOW + 2000);
+  assert.equal(payloads(publish(h, h.run('shadow-planner', { event: { type: 'TICK' } })))
+    .filter(m => m.topic.endsWith('/status')).length, 0);
+  refreshSamples(h, NOW + 11000);
+  const recovered = payloads(publish(h, h.run('shadow-planner', { event: { type: 'TICK' } })));
+  assert.equal(recovered.find(m => m.topic.endsWith('/status')).payload.ev_connected, true);
+});
+test('ordinary changed-energy burst writes latest candidate once per ten seconds', () => {
+  const h = ready(); settle(h, h.run('shadow-planner', { event: { type: 'TICK' } }));
+  let writes = 0;
+  for (let second = 1; second <= 21; second++) {
+    samples(h, 2 + second / 100, NOW + second * 1000);
+    const output = h.run('shadow-planner', { event: { type: 'TICK' } });
+    if (output[0]) {
+      writes++;
+      assert.equal(JSON.parse(output[0].payload).lastSessionEnergyKwh, 2 + second / 100);
+      settle(h, h.run('shadow-planner', h.run('shadow-ledger-verify', readback(output[0]))));
+    } else assert.equal(h.runtime.view.plan.status, 'PLAN_INVALID', 'uncommitted energy is unusable');
+  }
+  assert.equal(writes, 3);
+  assert.equal(h.runtime.ledger.record.deliveredKwh, 2.21);
+});
+test('waiting ordinary offer flushes promptly before connection boundary persistence', () => {
+  const h = ready(); samples(h, 2.01, NOW + 1000);
+  settle(h, h.run('shadow-planner', { event: { type: 'TICK' } }));
+  samples(h, 2.02, NOW + 2000);
+  assert.equal(h.run('shadow-planner', { event: { type: 'TICK' } })[0], null);
+  const flush = sampleAndPlan(h, 'evStatus', 0, NOW + 3000);
+  assert.equal(JSON.parse(flush[0].payload).deliveredKwh, 2.02);
+  const disconnect = h.run('shadow-planner', h.run('shadow-ledger-verify', readback(flush[0])));
+  assert.equal(JSON.parse(disconnect[0].payload).connected, false);
+  settle(h, disconnect);
+  assert.equal(h.runtime.ledger.record.deliveredKwh, 2.02);
+});
+test('pending IO freezes request bytes while later ordinary samples coalesce after exact readback', () => {
+  const h = ready(); samples(h, 2.01, NOW + 1000);
+  const write = h.run('shadow-planner', { event: { type: 'TICK' } })[0];
+  const io = plain(h.runtime.io);
+  h.run('shadow-io-error', { status: { source: { id: 'shadow-mqtt-runtime' }, fill: 'red' } });
+  for (let second = 2; second <= 12; second++) {
+    samples(h, 2 + second / 100, NOW + second * 1000);
+    assert.equal(h.run('shadow-planner', { event: { type: 'TICK' } })[0], null);
+    assert.deepEqual(plain(h.runtime.io), io);
+  }
+  const latest = h.run('shadow-planner', h.run('shadow-ledger-verify', readback(write)))[0];
+  assert.equal(JSON.parse(latest.payload).deliveredKwh, 2.12);
+  assert.equal(h.runtime.ledger.record.deliveredKwh, 2.01);
 });
 
 test('window rollover waits for coherent sample timestamps without poisoning the ledger', () => {

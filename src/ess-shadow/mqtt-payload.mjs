@@ -23,7 +23,8 @@ const windowId = value => typeof value === 'string' &&
 
 function validTelemetry(snapshot, nowMs) {
   if (!object(snapshot) || snapshot.ok !== true || !time(snapshot.observedAtMs) ||
-      snapshot.observedAtMs > nowMs || !object(snapshot.evcs) || !object(snapshot.system)) return false;
+      snapshot.observedAtMs > nowMs || nowMs - snapshot.observedAtMs > 30000 ||
+      !object(snapshot.evcs) || !object(snapshot.system)) return false;
   const { evcs, system } = snapshot;
   return STATES.includes(evcs.state) && typeof evcs.connected === 'boolean' &&
     evcs.connected === (evcs.state !== 'DISCONNECTED') &&
@@ -49,6 +50,7 @@ export function buildStatusPayload(input = {}) {
   return {
     schema_version: 1, observed_at: iso(nowMs),
     availability: telemetryOk && tariffOk && status !== 'PLAN_INVALID' ? 'online' : 'offline',
+    telemetry_availability: telemetryOk ? 'online' : 'offline',
     control_owner: 'EXTERNAL_OR_NONE', plan_status: status,
     reason: member(safePlan.reason, REASONS, 'INPUT_INVALID'),
     ev_connected: connected,
@@ -139,11 +141,17 @@ export function buildDiscoveryMessages(prefix = PREFIX) {
     const id = `ess_control_cerbo_${name}`;
     const payload = {
       name, unique_id: id, state_topic: `${PREFIX}/${futureCycles ? 'plan' : 'status'}`,
-      value_template: binary ? "{{ 'ON' if value_json.ev_connected else 'OFF' }}" : `{{ value_json.${field} }}`,
+      value_template: binary ? "{{ 'ON' if value_json.ev_connected == true else 'OFF' if value_json.ev_connected == false else 'None' }}" : `{{ value_json.${field} }}`,
       availability_topic: `${PREFIX}/availability`, payload_available: 'online', payload_not_available: 'offline',
       expire_after: futureCycles ? 180 : 30,
     };
-    if (binary) { payload.payload_on = 'ON'; payload.payload_off = 'OFF'; }
+    if (binary) {
+      payload.payload_on = 'ON'; payload.payload_off = 'OFF';
+      delete payload.availability_topic;
+      payload.availability_mode = 'all';
+      payload.availability = [{ topic: `${PREFIX}/availability` },
+        { topic: `${PREFIX}/status`, value_template: '{{ value_json.telemetry_availability }}' }];
+    }
     if (futureCycles) payload.json_attributes_topic = `${PREFIX}/plan`;
     return { topic: `homeassistant/${type}/${id}/config`, payload, qos: 1, retain: true };
   });

@@ -1,9 +1,12 @@
+import { advanceSessionRecord, createSessionRecord } from './session-ledger.mjs';
+
 // Provisional evidence is deliberately separate from the replaceable durable
 // ledger. Call record on EVERY input, including while storage is busy. This
 // bounded ordered queue preserves short disconnect/reconnect edges during I/O.
 const KEYS = ['evStatus', 'evSessionEnergy', 'evSessionTime'];
 const MAX_EVENTS = 128;
 const close = (a, b) => Math.abs(a - b) <= 1000;
+const possibleEnergy = elapsedMs => 26 * (Math.max(0, elapsedMs) + 30000) / 3600000 + 0.01 + 1e-12;
 const copy = state => ({ ...state, events: [...state.events], samples: { ...state.samples } });
 
 export function createSessionObserver() {
@@ -78,6 +81,17 @@ export function evaluateSessionObserver(input, record, window, nowMs) {
       state.fault = 'SESSION_TIME_ROLLBACK'; return result({ reason: state.fault, fault: state.fault });
     }
     state.samples[event.key] = event;
+    if (event.key === 'evSessionEnergy' && record?.connected && state.connected &&
+        record.lastSessionStartMs !== null && Number.isFinite(event.value)) {
+      if (event.value - record.lastSessionEnergyKwh > possibleEnergy(event.observedAtMs - record.updatedAtMs)) {
+        state.fault = 'SESSION_ENERGY_JUMP'; return result({ fault: state.fault, reason: state.fault });
+      }
+      // Inspect every meter, even one replaced before an independent timer.
+      // Regression still requires two pairs to latch, but cannot remain neutral.
+      if (event.value < (previousSample?.value ?? record.lastSessionEnergyKwh)) {
+        state.continuity = false; state.boundary = true; state.candidate = null;
+      }
+    }
     if (event.key === 'evStatus') {
       if (!Number.isInteger(event.value) || event.value < 0 || event.value > 24 || (event.value >= 8 && event.value <= 19)) {
         state.continuity = false; state.boundary = true; state.candidate = null; continue;
@@ -90,6 +104,10 @@ export function evaluateSessionObserver(input, record, window, nowMs) {
       }
       state.connected = connected;
       if (!connected && record?.connected) {
+        const meter = state.samples.evSessionEnergy;
+        if (meter && meter.value > record.lastSessionEnergyKwh) {
+          state.tailPendingEnergy = Math.max(state.tailPendingEnergy ?? 0, meter.value);
+        }
         // The edge alone proves disconnection, not an energy delta. Persist the
         // old meter unchanged before processing subsequent queued evidence.
         return offer({ ...window, observedAtMs: event.observedAtMs, connectionObservedAtMs: event.observedAtMs,
@@ -165,4 +183,59 @@ export function evaluateSessionObserver(input, record, window, nowMs) {
   }
   if (neutral() && record.windowId === window.windowId) return result({ pending: false, reason: null, accountingNeutral: true });
   return result();
+}
+
+/** Refresh ONLY an offer for which no real I/O has started. Never call this
+ * against an issued request. The original durable sequence stays unchanged;
+ * ordinary pairs are consumed, but the first incompatible event stays queued
+ * for normal boundary/fault processing after the confirmed offer is flushed.
+ */
+export function refreshUnissuedSessionOffer(input, record, window, nowMs) {
+  const evaluated = evaluateSessionObserver(input, record, window, nowMs);
+  const state = evaluated.state;
+  let obs = evaluated.observation;
+  let confirmed = copy(state);
+  const result = flushRequired => ({ ...evaluated, state: confirmed, observation: obs, flushRequired });
+  if (!obs || evaluated.fault) return result(false);
+  const candidate = record ? advanceSessionRecord(record, obs) : createSessionRecord(obs);
+  if (!candidate.ok) {
+    confirmed.proposal = null; confirmed.continuity = false; confirmed.boundary = true;
+    if (!['SESSION_BASELINE_AMBIGUOUS', 'SESSION_BOUNDARY_PENDING', 'SESSION_WINDOW_AMBIGUOUS'].includes(candidate.code)) confirmed.fault = candidate.code;
+    return { ...result(false), observation: undefined, pending: true, reason: candidate.code, fault: confirmed.fault };
+  }
+  const ordinary = record?.connected && record.lastSessionStartMs !== null && obs.connected &&
+    record.windowId === window.windowId && obs.windowId === record.windowId &&
+    obs.deadlineMs === record.deadlineMs && obs.sessionEnergyKwh > record.lastSessionEnergyKwh &&
+    !obs.accountingNeutral && !state.boundary && !state.restartUncertain && !state.windowAmbiguous &&
+    state.tailPendingEnergy === null && close(obs.sessionTimeObservedAtMs - obs.sessionTimeSeconds * 1000, record.lastSessionStartMs);
+  if (!ordinary) return result(true);
+  while (state.events.length) {
+    const event = state.events[0];
+    const previous = state.samples[event.key];
+    if (!Number.isFinite(event.value) || event.value < 0 || !Number.isSafeInteger(event.observedAtMs) ||
+        event.observedAtMs > nowMs || nowMs - event.observedAtMs > 30000 ||
+        event.observedAtMs < window.windowStartMs || event.observedAtMs >= window.deadlineMs ||
+        (previous && event.observedAtMs < previous.observedAtMs)) return result(true);
+    if (event.key === 'evStatus' && (!Number.isInteger(event.value) || event.value === 0 ||
+        event.value > 24 || (event.value >= 8 && event.value <= 19))) return result(true);
+    if (event.key === 'evSessionEnergy' &&
+        (event.value < Math.max(obs.sessionEnergyKwh, previous?.value ?? 0) ||
+         event.value - record.lastSessionEnergyKwh > possibleEnergy(event.observedAtMs - record.updatedAtMs))) return result(true);
+    if (event.key === 'evSessionTime' &&
+        (event.value < (previous?.value ?? 0) || !close(event.observedAtMs - event.value * 1000, record.lastSessionStartMs))) return result(true);
+    state.events.shift(); state.samples[event.key] = event;
+    const e = state.samples.evSessionEnergy, t = state.samples.evSessionTime, s = state.samples.evStatus;
+    if (e.revision <= state.usedEnergy || t.revision <= state.usedTime) continue;
+    if ([e, t, s].some(sample => nowMs - sample.observedAtMs > 30000)) return result(true);
+    state.usedEnergy = e.revision; state.usedTime = t.revision;
+    obs = { ...obs, observedAtMs: Math.max(e.observedAtMs, t.observedAtMs, s.observedAtMs),
+      connectionObservedAtMs: s.observedAtMs, sessionTimeObservedAtMs: t.observedAtMs,
+      sessionEnergyKwh: e.value, sessionTimeSeconds: t.value };
+    state.proposal = { ...state.proposal, observation: obs };
+    state.lastTimer = t.value;
+    // Keep an unmatched trailing E/T event in the queue. In particular a
+    // higher meter immediately before disconnect may be an unresolved tail.
+    confirmed = copy(state);
+  }
+  return result(false);
 }

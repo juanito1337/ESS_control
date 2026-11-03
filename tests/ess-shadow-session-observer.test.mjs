@@ -23,6 +23,11 @@ function rig(record = old, restart = false) {
       }
       return result;
     },
+    refresh(w = window) {
+      assert.equal(typeof api.refreshUnissuedSessionOffer, 'function', 'observer must own offer coalescing');
+      const result = api.refreshUnissuedSessionOffer(state, record, w, now); state = result.state;
+      return result;
+    },
   };
   // Most reconnect cases start with an actual live disconnect. Restart cases
   // explicitly retain the disconnected durable record and discard live state.
@@ -56,6 +61,86 @@ test('equal and higher reconnect meters remain pending even with refreshed times
     for (let i = 0; i < 8; i++) { h.pair(e, 10 + i, 2020000 + i * 1000); assert.equal(h.evaluate().pending, true); }
     assert.equal(h.record.deliveredKwh, 4);
   }
+});
+
+function ordinaryOffer() {
+  const h = rig({ ...old, connected: true, disconnectedAtMs: null });
+  h.send('evStatus', 1, 2020000); h.pair(4, 1920, 2020000); h.evaluate();
+  h.pair(4, 1921, 2021000); h.evaluate();
+  h.pair(4.1, 1922, 2022000); h.evaluate(false);
+  return h;
+}
+test('unissued ordinary offers coalesce independent pairs against their original durable sequence', () => {
+  const h = ordinaryOffer(); const sequence = h.record.sequence;
+  for (let i = 1; i <= 100; i++) {
+    h.pair((4100 + i) / 1000, 1922 + i / 100, 2022000 + i * 10);
+    const result = h.refresh();
+    assert.equal(result.flushRequired, false);
+    assert.equal(result.observation.sessionEnergyKwh, (4100 + i) / 1000);
+    assert.equal(h.record.sequence, sequence);
+    assert.equal(h.record.deliveredKwh, 4);
+  }
+  h.evaluate(); assert.equal(h.record.deliveredKwh, 4.2);
+  assert.equal(h.record.sequence, sequence + 1);
+});
+test('unissued refresh flushes ordinary energy before preserving a disconnect edge', () => {
+  const h = ordinaryOffer(); h.send('evStatus', 0, 2023000); h.send('evStatus', 1, 2024000);
+  assert.equal(h.refresh().flushRequired, true);
+  h.evaluate(); assert.equal(h.record.deliveredKwh, 4.1);
+  h.evaluate(); assert.equal(h.record.connected, false);
+  h.evaluate(); assert.equal(h.record.connected, false);
+});
+test('unissued refresh cannot replace an old-window offer with a new-window observation', () => {
+  const h = ordinaryOffer();
+  assert.equal(h.refresh({ windowId: 'next', windowStartMs: 2022500, deadlineMs: 20000000 }).flushRequired, true);
+  h.evaluate(); assert.equal(h.record.windowId, 'w');
+});
+test('intermediate unpaired spike survives coalescing and fails closed after confirmed offer flush', () => {
+  const h = ordinaryOffer();
+  h.send('evSessionEnergy', 10, 2023000); h.pair(4.2, 1924, 2024000);
+  assert.equal(h.refresh().flushRequired, true);
+  h.evaluate(); assert.equal(h.record.deliveredKwh, 4.1);
+  assert.equal(h.evaluate().fault, 'SESSION_ENERGY_JUMP');
+});
+test('intermediate unpaired regression cannot vanish behind a replacing healthy pair', () => {
+  const h = ordinaryOffer();
+  h.send('evSessionEnergy', 3, 2023000); h.pair(4.2, 1924, 2024000);
+  assert.equal(h.refresh().flushRequired, true);
+  h.evaluate(); assert.equal(h.record.deliveredKwh, 4.1);
+  assert.equal(h.evaluate().pending, true);
+  assert.equal(h.record.deliveredKwh, 4.1);
+});
+test('refresh validates initial physical bounds before offering any IO candidate', () => {
+  const h = rig(null); h.send('evStatus', 1, 2020000);
+  h.pair(10, 10, 2020000); h.evaluate(false);
+  h.pair(10, 11, 2021000);
+  const result = h.refresh();
+  assert.equal(result.fault, 'SESSION_ENERGY_JUMP');
+  assert.equal(result.observation, undefined);
+});
+test('observer alone rejects ambiguous offers and retains independent evidence for retry', () => {
+  const h = rig(null); h.send('evStatus', 1, 2020000);
+  h.pair(0.1, 2100, 2020000); h.evaluate(false);
+  h.pair(0.1, 2101, 2021000);
+  const rejected = h.refresh();
+  assert.equal(rejected.pending, true);
+  assert.equal(rejected.reason, 'SESSION_BASELINE_AMBIGUOUS');
+  assert.equal(rejected.observation, undefined);
+  h.pair(0.1, 10, 2022000); assert.equal(h.refresh().pending, true);
+  h.pair(0.1, 11, 2023000); assert.equal(h.refresh().observation.sessionEnergyKwh, 0.1);
+});
+test('unpaired higher meter before disconnect remains unresolved after offer flush and reconnect', () => {
+  const h = ordinaryOffer();
+  h.send('evSessionEnergy', 4.2, 2023000);
+  assert.equal(h.refresh().observation.sessionEnergyKwh, 4.1, 'no independently refreshed timer');
+  h.send('evStatus', 0, 2024000); h.send('evStatus', 1, 2025000);
+  assert.equal(h.refresh().flushRequired, true);
+  h.evaluate(); h.evaluate(); h.evaluate();
+  h.send('evStatus', 1, 2040000);
+  h.pair(0.125, 10, 2040000); h.evaluate();
+  h.pair(0.125, 11, 2041000);
+  assert.equal(h.evaluate().pending, true);
+  assert.equal(h.record.deliveredKwh, 4.1);
 });
 test('waiting zero baseline and paused accepted meter stay neutral without invented identity', () => {
   const h = rig(null); h.send('evStatus', 1, 2020000); h.pair(0, 0, 2020000); h.evaluate();
