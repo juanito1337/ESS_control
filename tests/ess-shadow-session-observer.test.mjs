@@ -161,6 +161,23 @@ test('an ambiguous positive old tail seen after reconnect cannot disappear behin
   assert.equal(h.evaluate().pending, true);
   assert.equal(h.record.deliveredKwh, 4);
 });
+for (const evaluateTailImmediately of [true, false]) {
+  test(`a reset witness cannot hide a later unpaired higher tail (immediate=${evaluateTailImmediately})`, () => {
+    const h = rig(); h.send('evStatus', 1, 2020000);
+    h.pair(0.125, 10, 2020000); assert.equal(h.evaluate().pending, true);
+    h.send('evSessionEnergy', 4.1, 2021000);
+    if (evaluateTailImmediately) h.evaluate();
+    // No fresh timer accompanied4.1. Replacing the latest meter must not erase
+    // evidence of potentially uncredited old-session delivery.
+    h.pair(0.125, 12, 2022000);
+    const result = h.evaluate();
+    assert.equal(result.pending, true);
+    assert.equal(result.observation, undefined);
+    assert.equal(h.record.deliveredKwh, 4);
+    assert.equal(h.evaluate().accountingNeutral, false);
+    h.pair(0.125, 13, 2023000); assert.equal(h.evaluate().pending, true);
+  });
+}
 test('two old-anchor tail pairs arriving after reconnect credit4.1 before new0.125', () => {
   const h = rig(); h.send('evStatus', 1, 2020000);
   h.pair(4.1, 1920, 2020000); h.evaluate(); h.pair(4.1, 1921, 2021000); h.evaluate();

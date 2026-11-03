@@ -99,7 +99,10 @@ export function evaluateSessionObserver(input, record, window, nowMs) {
     }
     if (event.key === 'evSessionEnergy' && record && !record.connected &&
         (event.value === 0 || event.value < record.lastSessionEnergyKwh)) state.reset = true;
-    if (event.key === 'evSessionEnergy' && record && !record.connected && !state.reset &&
+    // A reset witness does not attribute a later higher meter. Latch every
+    // possible old tail before another energy message can replace it, even
+    // when no fresh timer arrives alongside that meter.
+    if (event.key === 'evSessionEnergy' && record && !record.connected &&
         event.value > record.lastSessionEnergyKwh) {
       state.tailPendingEnergy = Math.max(state.tailPendingEnergy ?? 0, event.value);
     }

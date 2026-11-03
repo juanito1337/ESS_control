@@ -682,6 +682,21 @@ test('shipping observer confirms delayed old tail after reconnect and then total
   assert.equal(h.runtime.ledger.record.deliveredKwh, 4.225);
 });
 
+test('shipping reset witness cannot erase a later unpaired4.1 before new0.125 confirmation', () => {
+  const h = disconnectedFour();
+  settle(h, sampleAndPlan(h, 'evStatus', 1, NOW + 5000));
+  settle(h, sampleAndPlan(h, 'evSessionEnergy', 0.125, NOW + 5000));
+  settle(h, sampleAndPlan(h, 'evSessionTime', 1, NOW + 5000));
+  settle(h, sampleAndPlan(h, 'evSessionEnergy', 4.1, NOW + 6000));
+  settle(h, sampleAndPlan(h, 'evSessionEnergy', 0.125, NOW + 7000));
+  settle(h, sampleAndPlan(h, 'evSessionTime', 3, NOW + 7000));
+  assert.equal(h.runtime.ledger.record.deliveredKwh, 4);
+  assert.equal(h.runtime.view.plan.reason, 'SESSION_BOUNDARY_PENDING');
+  settle(h, h.run('shadow-planner', { event: { type: 'TICK' } }));
+  assert.equal(h.runtime.view.plan.status, 'PLAN_INVALID');
+  assert.equal(h.runtime.ledger.record.deliveredKwh, 4);
+});
+
 // Catch an unchanged semantic ID hiding a newly extended validity deadline.
 test('unchanged plans renew before the previously published validity deadline', () => {
   const h = ready();
