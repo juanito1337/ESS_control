@@ -7,6 +7,11 @@ Prüfung am eigenen Cerbo nicht. Den Test nur vor Ort beziehungsweise mit
 zuverlässigem Zugriff auf die Cerbo-Oberfläche und unter ständiger Beobachtung
 durchführen.
 
+Für morgen zuerst [TEST_RUN_2026-11-04.md](TEST_RUN_2026-11-04.md) und den
+passiven Shadow-Test verwenden. Der hier beschriebene Schreibtest ist eine
+separate, anschließend bewusst zu entscheidende Stufe. Der aktuelle deployte
+Gerätestand wurde nicht geprüft.
+
 ## Voraussetzungen
 
 - Cerbo GX mit Venus OS Large, aktiviertem Node-RED und verfügbarer
@@ -63,7 +68,10 @@ ins Repository noch in öffentliche Fehlerberichte.
 2. [flows-cerbo-test.json](flows-cerbo-test.json) über **Import** als eigenen
    Flow importieren. Der Tab heißt `Cerbo ESS bounded test (PASSIVE)`.
    Nur eine Instanz des Testflows verwenden. Nicht zusätzlich den alten
-   `flows.json` aktivieren.
+   `flows.json` aktivieren. **Nicht die gesamte Runtime-Datei `flows.json`
+   überschreiben.** Bereits konfigurierte Tabs, Credentials und deaktivierte
+   Zustände erhalten. Bei einem vorhandenen Testtab zuerst Backup und offene
+   Session klären; nicht durch einen frischen zweiten Import ersetzen.
 3. Den Function-Node `LOCAL CONFIG — edit secrets only here` öffnen. Oben im
    Objekt `local` bleibt `ALLOW_LIVE_WRITES: false`
    (`ALLOW_LIVE_WRITES=false`). Der Standard `STATE_FILE_PREFIX` bleibt unter
@@ -155,7 +163,7 @@ Status; keine zusätzlichen Debug-Nodes an HTTP-Nachrichten anschließen.
    wenn `cheapNow` plausibel wahr ist. Bei Wartezeit ohne durchgehende
    Beaufsichtigung sofort disarmen.
 5. Bei erfüllten Bedingungen wird zuerst die Baseline mit Ziel und Deadline
-   im Journal gespeichert und exakt zurückgelesen. Erst danach darf der
+   im Journal gespeichert und durch korreliertes Rücklesen geprüft. Erst danach darf der
    Ausgang den temporären Mindest-SoC setzen. `CHARGING_TEST` /
    `TEST_RUNNING`, `baselineMinSoc`, `targetSoc` und `deadlineMs` beobachten.
 
@@ -186,6 +194,16 @@ Mindest-SoC-Rücklesung und das bestätigte abgeschlossene Journal beenden die
 Session. Den notierten Baseline-Wert auch in der Cerbo-Oberfläche bestätigen.
 Bei fehlender Bestätigung sind höchstens vier Restore-Schreibversuche
 vorgesehen, mit begrenztem Abstand; es gibt keine endlose Wiederholung.
+
+Nach ausgegebenem Ziel reicht eine Baseline-Meldung allein nicht: Sie kann eine
+verzögert eintreffende Zielanwendung nicht ausschließen. Die offene Verpflichtung
+bleibt bestehen, bis Zielbeobachtung, nachfolgender Restore und neue Baseline-
+Rücklesung bestätigt sind. Auch ein Neustart mit offenem Journal bleibt ungewiss;
+eine Baseline-Meldung löscht ihn nicht. Nur ein vor jeder Zielausgabe abgebrochener
+Versuch kann mit unveränderter Baseline abschließen. Ein beschädigter Geschwister-
+Slot sperrt neue Tests auch dann, wenn der andere Slot abgeschlossen aussieht.
+Dateien erhalten und den manuellen Rückweg klären. **`FAULT` oder `DISARMED`
+allein belegen keine physische Rücksetzung**; dafür den tatsächlichen Wert prüfen.
 
 | Status/Grund | Vorgehen |
 | --- | --- |
@@ -229,20 +247,27 @@ oder eine installierte Node-RED-Laufzeit wurden im Rahmen der Entwicklung
 getestet. Die Softwareprüfung umfasst reine Module, generierte Function-Nodes
 und den Flow-Graphen mit simulierten Datei-/HTTP-Grenzen.
 
-Das Zwei-Slot-Journal verwendet abwechselnde Dateien mit exakter Rücklesung
-nach Dateischluss. Es behauptet keine `fsync`-Garantie und schützt nicht gegen
+Das Zwei-Slot-Journal verwendet abwechselnde Dateien mit korrelierter Text-
+Rücklesung nach Dateischluss; dies ist kein Nachweis unveränderter Rohbytes oder
+stabiler Speicherung. Es behauptet keine `fsync`-Garantie und schützt nicht gegen
 beliebige Stromausfall-, Dateisystem- oder Speicherfehler. Ein beschädigtes
 oder nicht verfügbares Journal sperrt neue Tests; eine offene Session kann
 manuelle Rücksetzung erfordern. Service-Auswahl, installierte Versionen,
 Telemetrie und tatsächliches ESS-Verhalten müssen am eigenen Cerbo geprüft
 werden.
 
+Die 15-Minuten-Grenze wird nur durch laufende Software abgearbeitet. Es gibt
+keine unabhängige Geräteablaufzeit, die bei Prozess-, Kommunikations- oder
+Stromausfall sicher zurücksetzt. Quelleinheiten/-semantik, effektive ACLs,
+elektrische Grenzen und Runtime-Verhalten sind nicht lokal abgenommen.
+
 Zur lokalen Softwareprüfung mit Node.js ab Version 22:
 
 ```sh
-node --test
-node scripts/build-cerbo-test-flow.mjs
+npm run verify
+sha256sum flows.json flows-cerbo-test.json flows-ess-shadow.json
 ```
 
 Der Build erzeugt die Importdatei erneut. Der ursprüngliche
 [`flows.json`](flows.json) bleibt unverändert.
+Die aktuellen SHA-256-Werte stehen in [TEST_RUN_2026-11-04.md](TEST_RUN_2026-11-04.md).

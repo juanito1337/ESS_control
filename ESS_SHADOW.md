@@ -8,7 +8,8 @@ Ein Anstecken verändert weder ESS noch EVCS. Auch ein `PLAN_VALID` führt keine
 Ladung aus. Home Assistant ist ausschließlich Anzeige.
 
 **Dynamic ESS darf während dieses Shadow-Betriebs aktiv bleiben.** Bestehende
-Regler behalten die Kontrolle; der Plan meldet `control_owner: EXTERNAL_OR_NONE`.
+Regler behalten die Kontrolle und können unabhängig vom Shadow-Plan laden;
+der Plan meldet `control_owner: EXTERNAL_OR_NONE`.
 Keine ESS-/EVCS-Einstellung, kein Betriebsmodus und keine Stromgrenze wird für
 diese Beobachtung geändert. [flows-cerbo-test.json](flows-cerbo-test.json) ist ein
 separater Test und wird hier weder importiert noch als Ersatz verwendet. Auch
@@ -16,7 +17,9 @@ separater Test und wird hier weder importiert noch als Ersatz verwendet. Auch
 
 Das Release ist durch Softwaretests geprüft. Ein Import oder eine drei- bis
 siebentägige Beobachtung auf einem echten Cerbo ist damit noch nicht nachgewiesen.
-Die Abnahme am Ende ist vom Betreiber auszufüllen.
+Die Abnahme am Ende ist vom Betreiber auszufüllen. Der aktuelle deployte
+Gerätestand wurde nicht geprüft. Für morgen ist
+[TEST_RUN_2026-11-04.md](TEST_RUN_2026-11-04.md) der gemeinsame Einstieg.
 
 ## 1. Zugang, Geheimnisse und Anlagenbasis vorbereiten
 
@@ -63,7 +66,8 @@ Die Abnahme am Ende ist vom Betreiber auszufüllen.
    Slot und akzeptiert sie erst nach geschlossenem Schreiben und bytegenauem
    Rücklesen. Nicht löschen oder editieren, um `SESSION_LEDGER_INVALID` zu umgehen.
    Beim ersten Einsatz sind beide fehlenden Slots zulässig; fehlender Schreibzugriff
-   oder zwei beschädigte Slots sind es nicht. Genügend freien `/data`-Speicher und
+   oder bereits ein beschädigter Geschwister-Slot sind es nicht. Ein älterer
+   lesbarer Slot beweist keine aktuelle Bilanz. Genügend freien `/data`-Speicher und
    Schreibrecht des Node-RED-Benutzers auf sein Benutzerverzeichnis prüfen.
 4. In der Cerbo-Oberfläche die ESS-/Dynamic-ESS-Konfiguration, Mindest-SoC sowie
    EVCS-Modus und Stromgrenzen privat dokumentieren. Aktive externe Regler notieren.
@@ -120,11 +124,25 @@ HA/Monitoring hat keine Schreibrechte. Die Anzeige benötigt keine HA-Publikatio
 etwaige zusätzliche MQTT-Funktionen der HA-Installation sind nicht Teil dieser
 Konten. Der Shadow-Flow abonniert auch kein HA-Birth-Topic.
 
+Für ein dediziertes subscribe-only HA-Konto in der MQTT-Integrations-
+Rekonfiguration auch die standardmäßigen **Birth- und Will-Veröffentlichungen
+deaktivieren**; sonst passt die HA-Konfiguration nicht zu diesen Rechten.
+Das ist eine Installationseinstellung gemäß der
+[offiziellen HA-MQTT-Dokumentation](https://www.home-assistant.io/integrations/mqtt/).
+Eine bereits gemeinsam genutzte HA-MQTT-Verbindung nicht blind auf dieses Konto
+umstellen oder deren Birth/Will abschalten: Andere Integrationen können darauf
+angewiesen sein. Erst Konten, Rechte und Liveness-Nutzung mit dem Betreiber
+abstimmen; bis dahin bleibt diese HA-Anbindung offen. Effektive ACLs wurden
+hier nicht am Broker geprüft.
+
 Alle Veröffentlichungen verwenden QoS 1. Die elf Discovery-Konfigurationen unter
 `homeassistant/.../config` sind retained. `ess_control/cerbo/availability` ist
-retained: `online` nach erfolgreichem Boot, `offline` als Broker-LWT bei
+retained: `online` als Veröffentlichung beim Boot/Broker-Reconnect, `offline` als Broker-LWT bei
 Verbindungsverlust und als Close-Nachricht beim regulären Verbindungsende.
-Status (alle 10 Sekunden), Plan (bei Änderung, vor Ablauf der zuletzt
+Ein Boot-Publish ist keine Broker-Bestätigung. Ein beobachteter Broker-Reconnect
+veröffentlicht alle elf Discovery-Definitionen erneut; doppelte Connected-
+Statusmeldungen erzeugen keine Wiederholung. Status (normal höchstens alle
+10 Sekunden, einmal sofort beim Wechsel zu ungültig), Plan (bei Änderung, vor Ablauf der zuletzt
 veröffentlichten Gültigkeit und spätestens alle 60 Sekunden)
 und Events sind **nicht retained**. Ein alter Plan darf nach einem Neustart nicht
 als aktuelle Entscheidung erscheinen. Discovery bleibt beim Broker erhalten;
@@ -136,21 +154,29 @@ Nachricht ab. Bei einem HA-Neustart auf die nächste periodische Publikation war
 1. Lokal im Checkout mit Node.js 22 den Release-Build prüfen:
 
    ```bash
-   env PATH=/tmp/codex-node-v22.14.0/bin:/usr/bin:/bin /tmp/codex-node-v22.14.0/bin/npm run verify
-   sha256sum flows.json flows-cerbo-test.json
+   node --version # Node.js 22 auf PATH
+   npm run verify
+   sha256sum flows.json flows-cerbo-test.json flows-ess-shadow.json
    ```
 
    Die eingefrorenen Hashes müssen sein:
    `90b617080d5f2f91d11c35a114f15eb2769e7dafdfb8f79511f363334d2762db`
    für `flows.json` und
-   `d8e5b64aa7006feaca83ba89cf2e19fb9de8c943ffceb344d51b8d8f4911505f`
-   für `flows-cerbo-test.json`. Der Build erzeugt beide separaten Artefakte; zum
+   `d928d9250274e465bb32bde23fdce08ac74adda393e3eb95f6cc260d0b746954`
+   für `flows-cerbo-test.json` und
+   `ca3dc049a775fa7ce271a075e0ac06d5272ffa981e115d1ad24584711c4a45db`
+   für `flows-ess-shadow.json`. Der Build erzeugt beide separaten Artefakte; zum
    Cerbo übertragen wird hier ausschließlich `flows-ess-shadow.json`.
 2. Den abgesicherten lokalen Node-RED-Editor anmelden. **Import → select a file**
    öffnen, exakt `flows-ess-shadow.json` wählen und als neuen Flow importieren.
    Genau eine Instanz des Tabs `Cerbo ESS + EV shadow (READ ONLY)` verwenden.
    Bei einem schon vorhandenen Shadow-Tab zuerst dessen Zustand/Backup klären,
-   keine zweite Instanz mit demselben Session-Ledger starten. Noch nicht deployen.
+   keine zweite Instanz mit demselben Session-Ledger starten. **Nicht die gesamte
+   Runtime-Datei `flows.json` ersetzen.** Vorhandene konfigurierte/deaktivierte
+   Tabs und Credentials erhalten. Auch einen deaktivierten alten Shadow-Tab nicht
+   blind durch Zweitimport ersetzen. Wenn die Zuordnung und der Erhalt in der
+   tatsächlichen Oberfläche nicht sicher nachweisbar sind, stoppen und den Upgrade
+   mit dem Betreiber koordinieren. Noch nicht deployen.
 3. Alle folgenden Eingangs-Nodes einzeln öffnen und im Service-Auswahlfeld den
    realen lokalen Dienst wählen. Leer bedeutet absichtlich unkonfiguriert. Alle
    elf EVCS-Eingänge müssen dieselbe beabsichtigte Ladestation beobachten; keinen
@@ -225,8 +251,8 @@ Nachricht ab. Bei einem HA-Neustart auf die nächste periodische Publikation war
 2. Nach etwa 0,5 Sekunden beginnt der Boot mit beiden Session-Slots. Vor Abschluss
    der beiden Lesevorgänge gibt es noch keine Veröffentlichung. Danach werden
    gültige Session-Änderungen erst nach exaktem Readback verwendet. Bei einem
-   unlesbaren/ungültigen Ledger erscheint ausschließlich der bereinigte ungültige
-   Plan; fehlende Discovery/Status-Nachrichten können dabei Folge der Sperre sein.
+   unlesbaren/ungültigen Ledger bleibt der Plan ungültig. Broker-Reconnect kann
+   dennoch Discovery publizieren; sichtbare Entitäten beweisen keine gültige Bilanz.
 3. HTTP-Abfrage alle 300 Sekunden, Preisalter höchstens 600 Sekunden; Status-Takt
    10 Sekunden und Plan-Takt 60 Sekunden prüfen. Debug zeigt nur feste bereinigte
    Ereigniscodes und Plan-IDs. Keine Debug-Nodes an HTTP-Antworten, rohe Messages,
@@ -256,7 +282,9 @@ Nachricht ab. Bei einem HA-Neustart auf die nächste periodische Publikation war
    erscheinen: Verbindung, Planstatus, EV-Leistung, Session-Energie, Batterie-SoC,
    Mindest-SoC, aktueller Preis, nächster Start, nächstes Ende, fehlende kWh und
    Zukunftszyklen. Keine Automation, Schaltfläche oder MQTT-Publish-Aktion zum
-   Cerbo anlegen. Die ACL verhindert jeden Rückkanal.
+   Cerbo anlegen. Die oben beschriebene ACL soll den Rückkanal sperren; ihre
+   tatsächliche Wirksamkeit ist vor Ort zu prüfen. Birth/Will und eine eventuell
+   gemeinsam genutzte MQTT-Integration zuvor wie in Abschnitt 3 klären.
 2. Die durch Discovery mit Unique-ID `ess_control_cerbo_future_cycles` angelegte
    Entität in den HA-Entitätseinstellungen lokal auf
    **`sensor.ess_control_future_cycles`** benennen; den anfänglichen Entity-Namen
@@ -273,7 +301,9 @@ Nachricht ab. Bei einem HA-Neustart auf die nächste periodische Publikation war
    title: ESS/EV Shadow – Zukunftszyklen
    content: |-
      {% set entity = 'sensor.ess_control_future_cycles' %}
-     {% set cycles = state_attr(entity, 'cycles') or [] %}
+     {% set until = as_timestamp(state_attr(entity, 'valid_until'), 0) %}
+     {% set usable = states(entity) in ['PLAN_VALID', 'PLAN_PARTIAL'] and until > as_timestamp(now()) %}
+     {% set cycles = (state_attr(entity, 'cycles') or []) if usable else [] %}
      **Status:** {{ states(entity) }}
      **Grund:** {{ state_attr(entity, 'reason') or 'keine aktuellen Daten' }}
      **Gültig bis:** {{ state_attr(entity, 'valid_until') or '—' }}
@@ -283,7 +313,7 @@ Nachricht ab. Bei einem HA-Neustart auf die nächste periodische Publikation war
      {% for cycle in cycles %}
      | {{ as_local(as_datetime(cycle.start)).strftime('%d.%m. %H:%M') }} | {{ as_local(as_datetime(cycle.end)).strftime('%d.%m. %H:%M') }} | {{ cycle.price_eur_per_kwh }} | {{ cycle.current_a }} | {{ cycle.energy_kwh }} |
      {% else %}
-     | Keine aktuellen Zyklen | — | — | — | — |
+     | {{ 'Keine aktuellen Zyklen' if usable else 'Kein aktueller nutzbarer Plan' }} | — | — | — | — |
      {% endfor %}
    ```
 
@@ -304,10 +334,10 @@ Das Ziel beträgt 10 kWh **pro Mobilitätsperiode** bis zur nächsten Werktagsde
 07:00 Berlin. Bereits beobachtete Energie derselben Periode wird abgezogen;
 erneutes Anstecken vor derselben Deadline erzeugt kein zweites Ziel. Erst ab
 Beginn der Beobachtung erfassbare Energie nicht mit unbekannter Vorgeschichte
-verwechseln. Bei einem natürlichen Replug/Neustart prüfen, dass die Bilanz
-erhalten bleibt. Das Ledger über Deployments hinweg nicht löschen.
+verwechseln. Bei einem natürlichen Replug/Neustart Bilanz und mögliche Sperren
+dokumentieren. Das Ledger über Deployments hinweg nicht löschen.
 
-Dieses noch nicht deployte Release verwendet für die lokalen Session-Slots
+Dieses lokal geprüfte Release verwendet für die lokalen Session-Slots
 **Schema 2**. Es speichert zusätzlich den ermittelten Sessionbeginn und die
 beobachtete Trennungszeit. Schema 1 und unbekannte Versionen werden ohne
 automatische Migration als ungültig behandelt: Ohne diese Zeitinformationen
@@ -315,15 +345,46 @@ lässt sich ein Sitzungswechsel nicht sicher rekonstruieren. Vorhandene alte
 Test-Slots sichern und die Bilanz klären; sie nicht zum Erzwingen eines gültigen
 Plans löschen oder umschreiben. Die MQTT-Anzeigeschemas bleiben bei Version 1.
 
-Status, Session-Energie und Session-Zeit müssen gemeinsam erneuert sein, bevor
-eine Verbindungsänderung übernommen wird. Ein noch uneindeutiger Replug bleibt
-vorübergehend `PLAN_INVALID`; passende neue Messwerte können ihn auflösen.
-Ein bestätigter neuer Sessionbeginn nach der beobachteten Trennung zählt den
-ersten Zählerstand ab null, auch wenn bereits Energie geladen wurde. Für die
-sekundengenaue Session-Zeit gilt höchstens eine Sekunde Abweichung vom festen
-Sessionbeginn; überlappt diese Unsicherheit die Trennungszeit, bleibt der
-Replug uneindeutig. Ein Reset ohne beobachtete Trennung oder ein nicht erklärbarer
-Sessionbeginn bleibt fail-closed und erfordert Klärung der Bilanz.
+Schema 2 erlaubt jetzt bei verbundenem Nullzähler `lastSessionStartMs: null`
+mit `lastSessionEnergyKwh: 0`: unbekannte Identität wird nicht als erfundener
+Zeitanker gespeichert. Ältere Builds können diese Erweiterung nicht lesen;
+**kein blindes Rollback** auf einen alten Flow mit diesen Slots. Beide Dateien
+vor einem Versionswechsel privat sichern und erhalten.
+
+Verbindungsereignisse bleiben auch während Datei-I/O erhalten. Ein Replug braucht
+einen festen neuen Zeitanker nach beobachteter Trennung, einen unabhängigen
+Zählerreset (kleiner als die alte Baseline oder beobachtete Null) und zwei
+unabhängig erneuerte kompatible Energie/Zeit-Paare; Ankertoleranz eine Sekunde.
+Gleiche/wachsende erste Zähler ohne Reset bleiben `SESSION_BOUNDARY_PENDING`.
+Ein bestätigter neuer Sessionbeginn zählt den ersten Zähler ab null. Ein sicher
+zugeordneter verspäteter alter Endzähler wird noch gezählt; eine unklare Restenergie
+bleibt gesperrt. Unbekannte Energieaufteilung über eine Periodengrenze ergibt
+`SESSION_WINDOW_AMBIGUOUS`, ohne die gespeicherte Bilanz umzudeuten.
+
+Unveränderte Energie mit nicht fallendem Rohzeitgeber kann bei durchgehend
+beobachteter Verbindung neutral nutzbar bleiben. Daraus folgt keine neue
+Sessionidentität. Nach pausiertem Ladezeitgeber kann positive Energie weiterhin
+unzuordenbar bleiben. Der Quellzeitgeber ist nicht als unterbrechungsfreie Wanduhr
+bewiesen. Ein beobachteter Rohzeitgeber-Rücksprung ohne Trennung verriegelt
+`SESSION_TIME_ROLLBACK`; spätere plausible Werte löschen ihn nicht. Ein
+128-Ereignis-Überlauf bei blockierter Datei-I/O ergibt `SESSION_EVIDENCE_OVERFLOW`.
+Beide Fehler erhalten die bestätigte Bilanz statt Energie zu erraten.
+
+**`SESSION_RESTART_UNCERTAIN` ist keine vorübergehende Frischewarnung.** Nach Boot
+aus einem bereits getrennten oder verbundenen Null/Nullanker-Datensatz kann die
+Historie eines unbestätigten Endzählers fehlen. Review, Redeploy, Warten, frische
+Messwerte und Periodenwechsel heben diese Sperre absichtlich nicht auf. Es gibt
+kein implementiertes Abgleich-/Resetwerkzeug. Dateien erhalten, bei passiver
+Diagnose bleiben und die Bilanz mit dem Betreiber klären; keine Löschung oder
+Pfadänderung zum Erzwingen von `PLAN_VALID`. Eine im laufenden Prozess beobachtete
+Trennung und Fortsetzung einer bekannten gespeicherten Identität bleiben möglich.
+
+Gewöhnliche kontinuierliche Energie wird höchstens alle zehn Sekunden gespeichert;
+der neueste bestätigte Kandidat wird zusammengefasst. Grenzen werden zeitnah
+gespeichert. Noch nicht zurückgelesene Energie trägt keinen nutzbaren Plan.
+Das bytegenaue Shadow-Readback belegt keine `fsync`-/Stromausfallfestigkeit.
+Weder elektrische Grenzen, Quellsemantik, effektive Broker-ACLs noch tatsächliche
+Runtime-/Speicherlast sind damit am Gerät abgenommen.
 
 Jeder Zyklus verwendet ausschließlich Netzenergie bis einschließlich
 0,30 EUR/kWh. Der billigste passende Preis wird zuerst gewählt, gleiche Preise
@@ -378,7 +439,7 @@ Vor der Unterschrift beide Erhaltungsnachweise abschließen:
 
    ```text
    90b617080d5f2f91d11c35a114f15eb2769e7dafdfb8f79511f363334d2762db  flows.json
-   d8e5b64aa7006feaca83ba89cf2e19fb9de8c943ffceb344d51b8d8f4911505f  flows-cerbo-test.json
+   d928d9250274e465bb32bde23fdce08ac74adda393e3eb95f6cc260d0b746954  flows-cerbo-test.json
    ```
 
    Beide Hashes mit Abschnitt 4 und der gespeicherten Vorabprüfung vergleichen.
