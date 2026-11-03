@@ -162,9 +162,9 @@ Nachricht ab. Bei einem HA-Neustart auf die nächste periodische Publikation war
    Die eingefrorenen Hashes müssen sein:
    `90b617080d5f2f91d11c35a114f15eb2769e7dafdfb8f79511f363334d2762db`
    für `flows.json` und
-   `d928d9250274e465bb32bde23fdce08ac74adda393e3eb95f6cc260d0b746954`
+   `86285b6c833414a7a4d951db6fc7e8d4b81988b78724543b71ea47549d2c6515`
    für `flows-cerbo-test.json` und
-   `ca3dc049a775fa7ce271a075e0ac06d5272ffa981e115d1ad24584711c4a45db`
+   `7a05fedfbd2fea9bca11944c3849cad6a7827ec0699fa648bdc5dd2a86c453c7`
    für `flows-ess-shadow.json`. Der Build erzeugt beide separaten Artefakte; zum
    Cerbo übertragen wird hier ausschließlich `flows-ess-shadow.json`.
 2. Den abgesicherten lokalen Node-RED-Editor anmelden. **Import → select a file**
@@ -439,7 +439,7 @@ Vor der Unterschrift beide Erhaltungsnachweise abschließen:
 
    ```text
    90b617080d5f2f91d11c35a114f15eb2769e7dafdfb8f79511f363334d2762db  flows.json
-   d928d9250274e465bb32bde23fdce08ac74adda393e3eb95f6cc260d0b746954  flows-cerbo-test.json
+   86285b6c833414a7a4d951db6fc7e8d4b81988b78724543b71ea47549d2c6515  flows-cerbo-test.json
    ```
 
    Beide Hashes mit Abschnitt 4 und der gespeicherten Vorabprüfung vergleichen.
