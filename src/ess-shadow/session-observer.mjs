@@ -96,6 +96,11 @@ export function evaluateSessionObserver(input, record, window, nowMs) {
       // Inspect every meter, even one replaced before an independent timer.
       // Regression still requires two pairs to latch, but cannot remain neutral.
       if (event.value < (previousSample?.value ?? record.lastSessionEnergyKwh)) {
+        // A replacement may precede its delayed disconnect status. Preserve
+        // the uncommitted high as uncertainty, not credit, across that edge.
+        if (previousSample?.value > record.lastSessionEnergyKwh) {
+          state.tailPendingEnergy = Math.max(state.tailPendingEnergy ?? 0, previousSample.value);
+        }
         state.continuity = false; state.boundary = true; state.candidate = null;
       }
     }

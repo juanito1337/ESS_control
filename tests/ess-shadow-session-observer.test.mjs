@@ -158,6 +158,38 @@ test('unpaired higher meter before disconnect remains unresolved after offer flu
   assert.equal(h.evaluate().pending, true);
   assert.equal(h.record.deliveredKwh, 4.1);
 });
+for (const mode of ['immediate', 'queued', 'coalesced']) {
+  test(`connected high replaced before disconnect stays unresolved (${mode})`, () => {
+    const h = rig({ ...old, connected: true, disconnectedAtMs: null });
+    h.send('evStatus', 1, 2020000); h.pair(4, 1920, 2020000); h.evaluate();
+    h.pair(4, 1921, 2021000); h.evaluate();
+    if (mode === 'coalesced') { h.pair(4.01, 1922, 2022000); h.evaluate(false); }
+    for (const [key, value, atMs] of [
+      ['evSessionEnergy', 4.1, 2023000], ['evSessionEnergy', 0, 2024000],
+      ['evStatus', 0, 2025000], ['evStatus', 1, 2026000],
+    ]) {
+      h.send(key, value, atMs);
+      if (mode === 'immediate') h.evaluate();
+      if (mode === 'coalesced') h.refresh();
+    }
+    for (let i = 0; i < 4; i++) h.evaluate();
+    const committed = mode === 'coalesced' ? 4.01 : 4;
+    assert.equal(h.record.deliveredKwh, committed, 'unpaired high is not creditable');
+    for (let i = 0; i < 3; i++) {
+      h.pair(0.125, 10 + i, 2040000 + i * 1000);
+      assert.equal(h.evaluate().pending, true, 'new pairs cannot erase old delivery uncertainty');
+      assert.equal(h.record.deliveredKwh, committed);
+    }
+    assert.equal(h.state.tailPendingEnergy, 4.1);
+    h.pair(4.1, 1943, 2043000); h.evaluate();
+    assert.equal(h.record.deliveredKwh, committed, 'one old-anchor pair is insufficient');
+    h.pair(4.1, 1944, 2044000); h.evaluate();
+    assert.equal(h.record.deliveredKwh, 4.1);
+    h.pair(0.125, 15, 2045000); h.evaluate();
+    h.pair(0.125, 16, 2046000); h.evaluate();
+    assert.equal(h.record.deliveredKwh, 4.225);
+  });
+}
 test('waiting zero baseline and paused accepted meter stay neutral without invented identity', () => {
   const h = rig(null); h.send('evStatus', 1, 2020000); h.pair(0, 0, 2020000); h.evaluate();
   assert.equal(h.record.lastSessionStartMs, null);

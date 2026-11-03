@@ -219,7 +219,8 @@ const renew = Number.isFinite(rt.lastPlanValidUntilMs) &&
 const periodic = rt.lastPlanPublishedAtMs === null ||
   nowMs - rt.lastPlanPublishedAtMs >= ${runtimePublishPolicy().planEverySeconds * 1000};
 const intents = [];
-if (msg.event.type === 'BROKER_CONNECTED') intents.push({ kind: 'CONNECTED' });
+if (msg.event.type === 'BROKER_CONNECTED' ||
+    (rt.brokerConnected === true && flow.get('essShadowBrokerAnnouncementPending'))) intents.push({ kind: 'CONNECTED' });
 const publishPlan = changed || renew || periodic || ['PLAN_TICK', 'BROKER_CONNECTED'].includes(msg.event.type);
 if (!rt.ledger.ready) { if (publishPlan) intents.push({ kind: 'PLAN' }); }
 else {
@@ -289,6 +290,7 @@ try {
     send(availability.topic, availability.payload, true);
     send('ess_control/cerbo/event', event('STARTUP'), false);
     rt.announced = true;
+    flow.set('essShadowBrokerAnnouncementPending', false);
   } else if (msg.kind === 'AVAILABILITY') {
     const availability = mqttPayload.buildAvailabilityMessage(true);
     send(availability.topic, availability.payload, true);
@@ -310,6 +312,9 @@ if (['shadow-mqtt-runtime', 'shadow-mqtt-retained'].includes(source)) {
   const connected = !msg.error && msg.status?.fill === 'green';
   const changed = connected && flow.get('essShadowBrokerConnected') !== true;
   flow.set('essShadowBrokerConnected', connected);
+  // Retain connection intent until publication after BOTH boot reads, even
+  // when storage is invalid. A later outage cancels the pending announcement.
+  if (changed || !connected) flow.set('essShadowBrokerAnnouncementPending', connected);
   if (!rt) return null;
   rt.brokerConnected = connected;
   flow.set('essShadow', rt);

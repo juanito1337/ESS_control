@@ -462,6 +462,41 @@ for (const earlyFill of ['red', 'green']) {
       source: { id: 'shadow-mqtt-retained' }, fill: 'green' } }), null);
   });
 }
+for (const timing of ['before-config', 'before-reads', 'between-reads']) {
+  test(`early green announces after corrupt boot (${timing})`, () => {
+    const h = harness();
+    const status = fill => h.run('shadow-io-error', { status: {
+      source: { id: 'shadow-mqtt-runtime' }, fill } });
+    if (timing === 'before-config') assert.equal(status('green'), null);
+    h.run('shadow-config', {}, 'initialize');
+    h.run('shadow-config', { topic: 'BOOT' }); h.runtime.config = validConfig();
+    if (timing === 'before-reads') assert.deepEqual(publish(h, h.run('shadow-planner', status('green'))), []);
+    const requests = h.run('shadow-ledger-start')[0];
+    assert.equal(h.run('shadow-publish', { kind: 'CONNECTED' }), null);
+    assert.equal(h.run('shadow-ledger-collect', { ...requests[0], payload: Buffer.from('{corrupt') }), null);
+    if (timing === 'between-reads') assert.deepEqual(publish(h, h.run('shadow-planner', status('green'))), []);
+    assert.equal(h.run('shadow-publish', { kind: 'CONNECTED' }), null);
+    const booted = h.run('shadow-ledger-collect', { ...requests[1], error: { code: 'ENOENT' } });
+    const output = payloads(publish(h, h.run('shadow-planner', booted)));
+    assert.equal(output.filter(m => m.topic.startsWith('homeassistant/')).length, 11);
+    assert.ok(output.some(m => m.topic === 'ess_control/cerbo/availability' && m.payload === 'online' && m.retain));
+    assert.equal(h.runtime.view.plan.status, 'PLAN_INVALID');
+    for (let i = 0; i < 3; i++) {
+      assert.equal(status('green'), null);
+      assert.equal(publish(h, h.run('shadow-planner', { event: { type: 'TICK' } })).length, 0);
+    }
+  });
+}
+test('early green followed by outage cancels announcement until a fresh connection', () => {
+  const h = harness();
+  const status = fill => h.run('shadow-io-error', { status: { source: { id: 'shadow-mqtt-runtime' }, fill } });
+  status('green'); status('red');
+  h.run('shadow-config', {}, 'initialize'); h.run('shadow-config', { topic: 'BOOT' });
+  h.runtime.config = validConfig();
+  assert.deepEqual(publish(h, h.run('shadow-planner', boot(h, '{corrupt', null))), []);
+  const output = payloads(publish(h, h.run('shadow-planner', status('green'))));
+  assert.equal(output.filter(m => m.topic.startsWith('homeassistant/')).length, 11);
+});
 test('shipping observer keeps an unpaired timer reset after flushing frozen ordinary energy', () => {
   const h = ready(); samples(h, 2.01, NOW + 1000);
   settle(h, h.run('shadow-planner', { event: { type: 'TICK' } }));
@@ -838,6 +873,52 @@ test('disconnect/reconnect during connected energy I/O survives stale and duplic
   assert.equal(h.runtime.ledger.record.deliveredKwh, 3.125);
 });
 
+for (const mode of ['immediate', 'pending-io', 'coalesced']) {
+  test(`shipping connected high replaced before disconnect stays unresolved (${mode})`, () => {
+    const h = configured(); boot(h, JSON.stringify(record({ deliveredKwh: 4, lastSessionEnergyKwh: 4 })));
+    samples(h, 4); samples(h, 4); prices(h);
+    settle(h, h.run('shadow-planner', { event: { type: 'TICK' } }));
+    let write;
+    if (mode !== 'immediate') {
+      samples(h, 4.01, NOW + 1000);
+      const first = h.run('shadow-planner', { event: { type: 'TICK' } });
+      if (mode === 'pending-io') write = first[0];
+      else {
+        settle(h, first); samples(h, 4.02, NOW + 2000);
+        assert.equal(h.run('shadow-planner', { event: { type: 'TICK' } })[0], null);
+      }
+    }
+    for (const [key, value, second] of [
+      ['evSessionEnergy', 4.1, 3], ['evSessionEnergy', 0, 4], ['evStatus', 0, 5], ['evStatus', 1, 6],
+    ]) {
+      const out = sampleAndPlan(h, key, value, NOW + second * 1000);
+      if (mode === 'immediate') settle(h, out);
+      else if (out[0]) { assert.equal(write, undefined); write = out[0]; }
+    }
+    if (write) settle(h, h.run('shadow-planner', h.run('shadow-ledger-verify', readback(write))));
+    const committed = mode === 'coalesced' ? 4.02 : mode === 'pending-io' ? 4.01 : 4;
+    assert.equal(h.runtime.ledger.record.deliveredKwh, committed);
+    for (const second of [20, 21, 22]) {
+      settle(h, sampleAndPlan(h, 'evSessionEnergy', 0.125, NOW + second * 1000));
+      settle(h, sampleAndPlan(h, 'evSessionTime', second - 10, NOW + second * 1000));
+      assert.equal(h.runtime.view.plan.status, 'PLAN_INVALID');
+      assert.equal(h.runtime.view.plan.reason, 'SESSION_BOUNDARY_PENDING');
+      assert.equal(h.runtime.ledger.record.deliveredKwh, committed);
+    }
+    assert.equal(h.runtime.observer.tailPendingEnergy, 4.1);
+    for (const second of [23, 24]) {
+      settle(h, sampleAndPlan(h, 'evSessionEnergy', 4.1, NOW + second * 1000));
+      settle(h, sampleAndPlan(h, 'evSessionTime', 1800 + second, NOW + second * 1000));
+    }
+    assert.equal(h.runtime.ledger.record.deliveredKwh, 4.1);
+    for (const second of [25, 26]) {
+      settle(h, sampleAndPlan(h, 'evSessionEnergy', 0.125, NOW + second * 1000));
+      settle(h, sampleAndPlan(h, 'evSessionTime', second - 10, NOW + second * 1000));
+    }
+    assert.equal(h.runtime.ledger.record.deliveredKwh, 4.225);
+    assert.equal(h.runtime.view.plan.status, 'PLAN_VALID');
+  });
+}
 test('shipping observer preserves unresolved tail after status reconnect instead of publishing4.125', () => {
   const h = disconnectedFour();
   settle(h, sampleAndPlan(h, 'evStatus', 1, NOW + 5000));
