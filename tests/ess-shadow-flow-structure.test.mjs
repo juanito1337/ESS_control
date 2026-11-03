@@ -434,6 +434,52 @@ test('broker reconnect republishes eleven definitions once across shared-output 
     }
   }
 });
+for (const earlyFill of ['red', 'green']) {
+  test(`broker ${earlyFill} before runtime creation survives configuration initialization`, () => {
+    const h = harness();
+    const status = fill => h.run('shadow-io-error', { status: {
+      source: { id: 'shadow-mqtt-runtime' }, fill, text: 'secret' } });
+    assert.equal(status(earlyFill), null);
+    h.run('shadow-config', {}, 'initialize');
+    h.run('shadow-config', { topic: 'BOOT' }); h.runtime.config = validConfig();
+    const booted = boot(h); samples(h); samples(h); prices(h);
+    const initial = publish(h, h.run('shadow-planner', booted));
+    const during = [];
+    for (let second = 10; second <= 120; second += 10) {
+      refreshSamples(h, NOW + second * 1000);
+      during.push(...publish(h, h.run('shadow-planner', { event: { type: 'TICK' } })));
+    }
+    if (earlyFill === 'red') {
+      assert.equal(initial.length + during.length, 0);
+      const restored = payloads(publish(h, h.run('shadow-planner', status('green'))));
+      assert.equal(restored.filter(m => m.topic.startsWith('homeassistant/')).length, 11);
+    } else {
+      assert.equal(initial.filter(m => m.topic?.startsWith('homeassistant/')).length, 11);
+      assert.equal(during.filter(m => m.topic?.startsWith('homeassistant/')).length, 0);
+    }
+    assert.equal(status('green'), null, 'duplicate shared-broker status is not a reconnect');
+    assert.equal(h.run('shadow-io-error', { status: {
+      source: { id: 'shadow-mqtt-retained' }, fill: 'green' } }), null);
+  });
+}
+test('shipping observer keeps an unpaired timer reset after flushing frozen ordinary energy', () => {
+  const h = ready(); samples(h, 2.01, NOW + 1000);
+  settle(h, h.run('shadow-planner', { event: { type: 'TICK' } }));
+  samples(h, 2.02, NOW + 2000);
+  assert.equal(h.run('shadow-planner', { event: { type: 'TICK' } })[0], null);
+  const flush = sampleAndPlan(h, 'evSessionTime', 0, NOW + 3000);
+  assert.equal(JSON.parse(flush[0].payload).deliveredKwh, 2.02);
+  sampleAndPlan(h, 'evSessionTime', 1804, NOW + 4000);
+  sampleAndPlan(h, 'evSessionEnergy', 2.03, NOW + 4000);
+  settle(h, h.run('shadow-planner', h.run('shadow-ledger-verify', readback(flush[0]))));
+  for (let second = 5; second <= 15; second++) {
+    samples(h, 2.03, NOW + second * 1000);
+    const next = h.run('shadow-planner', { event: { type: 'TICK' } });
+    assert.equal(next[0], null);
+    assert.equal(h.runtime.view.plan.status, 'PLAN_INVALID');
+    assert.equal(h.runtime.ledger.record.deliveredKwh, 2.02);
+  }
+});
 test('broker connection restores discovery even when storage is invalid', () => {
   const h = configured(); const booted = boot(h, '{corrupt', null);
   publish(h, h.run('shadow-planner', booted));
@@ -865,4 +911,20 @@ test('unchanged plans renew before the previously published validity deadline', 
     assert.ok(Date.parse(consumer.valid_until) > nowMs, 'consumer must still have an unexpired plan');
   }
   assert.ok(renewals >= 4);
+});
+test('an unextendable validity deadline cannot cause a renewal publication burst', () => {
+  const h = ready(); h.runtime.tariff.intervals[0].totalEurPerKwh = 0.4;
+  const first = payloads(publish(h, h.run('shadow-planner', { event: { type: 'TICK' } })))
+    .find(m => m.topic.endsWith('/plan')).payload;
+  h.time(NOW + 20001);
+  const burst = [];
+  for (let i = 0; i < 13; i++) burst.push(...payloads(publish(h,
+    h.run('shadow-planner', { event: { type: 'TICK' } }))));
+  assert.equal(burst.filter(m => m.topic.endsWith('/plan')).length, 0);
+  assert.equal(h.runtime.lastPlanValidUntilMs, Date.parse(first.valid_until));
+  refreshSamples(h, NOW + 21000);
+  const extended = payloads(publish(h, h.run('shadow-planner', { event: { type: 'TICK' } })))
+    .find(m => m.topic.endsWith('/plan')).payload;
+  assert.ok(Date.parse(extended.valid_until) > Date.parse(first.valid_until));
+  assert.ok(NOW + 21000 < Date.parse(first.valid_until));
 });

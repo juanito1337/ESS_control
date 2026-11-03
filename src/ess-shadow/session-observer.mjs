@@ -81,6 +81,13 @@ export function evaluateSessionObserver(input, record, window, nowMs) {
       state.fault = 'SESSION_TIME_ROLLBACK'; return result({ reason: state.fault, fault: state.fault });
     }
     state.samples[event.key] = event;
+    if (event.key === 'evSessionTime' && record?.connected && state.connected &&
+        Number.isFinite(event.value) && previousSample && event.value < previousSample.value) {
+      // A reset seen without a disconnect breaks the accepted identity even
+      // when another timer replaces it before a fresh energy sample arrives.
+      state.fault = 'SESSION_TIME_ROLLBACK';
+      return result({ fault: state.fault, reason: state.fault });
+    }
     if (event.key === 'evSessionEnergy' && record?.connected && state.connected &&
         record.lastSessionStartMs !== null && Number.isFinite(event.value)) {
       if (event.value - record.lastSessionEnergyKwh > possibleEnergy(event.observedAtMs - record.updatedAtMs)) {

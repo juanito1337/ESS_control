@@ -55,7 +55,8 @@ if (!rt) {
     started: false, booted: false, announced: false, bootReads: {}, samples: {},
     sampleSerial: 0, observer: null, sessionPending: true, sessionReason: null,
     ledger: { ready: false, record: null, slot: null }, io: null, httpPending: null,
-    tariff: null, view: null, lastPlanId: null, brokerConnected: null,
+    tariff: null, view: null, lastPlanId: null,
+    brokerConnected: flow.get('essShadowBrokerConnected') ?? null,
     lastStatusPublishedAtMs: null, lastStatusInvalid: null, lastOrdinaryWriteAtMs: null,
     lastPlanPublishedAtMs: null, lastPlanValidUntilMs: null, prefix: null };
 }
@@ -213,6 +214,7 @@ const changed = rt.lastPlanId !== plan.planId;
 // Renew one status-tick ahead of the deadline the consumer actually received.
 // The newly computed validity is not evidence that the published plan renewed.
 const renew = Number.isFinite(rt.lastPlanValidUntilMs) &&
+  plan.validUntilMs > rt.lastPlanValidUntilMs &&
   nowMs + ${runtimePublishPolicy().statusEverySeconds * 1000} >= rt.lastPlanValidUntilMs;
 const periodic = rt.lastPlanPublishedAtMs === null ||
   nowMs - rt.lastPlanPublishedAtMs >= ${runtimePublishPolicy().planEverySeconds * 1000};
@@ -301,8 +303,19 @@ return [runtime, retained, debug];
 
 const errorAdapter = `
 const rt = flow.get('essShadow');
-if (!rt) return null;
 const source = msg.error?.source?.id || msg.status?.source?.id;
+// Transport status can arrive before the BOOT/config Inject creates runtime.
+// Keep it across configuration initialization; BOOT is not a connection proof.
+if (['shadow-mqtt-runtime', 'shadow-mqtt-retained'].includes(source)) {
+  const connected = !msg.error && msg.status?.fill === 'green';
+  const changed = connected && flow.get('essShadowBrokerConnected') !== true;
+  flow.set('essShadowBrokerConnected', connected);
+  if (!rt) return null;
+  rt.brokerConnected = connected;
+  flow.set('essShadow', rt);
+  return changed ? { event: { type: 'BROKER_CONNECTED' } } : null;
+}
+if (!rt) return null;
 if (source === 'shadow-tibber-http') {
   const pending = rt.httpPending;
   if (!msg.error || !pending || pending.generation !== rt.generation ||
@@ -324,13 +337,6 @@ if (Object.hasOwn(inputKeys, source) && (msg.error || msg.status?.fill === 'red'
   delete rt.samples[inputKeys[source]];
   flow.set('essShadow', rt);
   return { event: { type: 'TELEMETRY_INVALID' } };
-}
-if (['shadow-mqtt-runtime', 'shadow-mqtt-retained'].includes(source)) {
-  const connected = !msg.error && msg.status?.fill === 'green';
-  const changed = connected && !rt.brokerConnected;
-  rt.brokerConnected = connected;
-  flow.set('essShadow', rt);
-  return changed ? { event: { type: 'BROKER_CONNECTED' } } : null;
 }
 return null;
 `;

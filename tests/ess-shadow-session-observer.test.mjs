@@ -110,6 +110,22 @@ test('intermediate unpaired regression cannot vanish behind a replacing healthy 
   assert.equal(h.evaluate().pending, true);
   assert.equal(h.record.deliveredKwh, 4.1);
 });
+test('unpaired timer reset cannot vanish after ordinary offer flush', () => {
+  const h = ordinaryOffer();
+  h.send('evSessionTime', 0, 2023000);
+  h.send('evSessionTime', 1924, 2024000);
+  h.send('evSessionEnergy', 4.2, 2024000);
+  assert.equal(h.refresh().flushRequired, true);
+  h.evaluate(); assert.equal(h.record.deliveredKwh, 4.1);
+  const after = h.evaluate();
+  assert.equal(after.pending, true);
+  assert.equal(after.observation, undefined);
+  for (let second = 5; second <= 8; second++) {
+    h.pair(4.2, 1920 + second, 2020000 + second * 1000);
+    assert.equal(h.evaluate().pending, true);
+    assert.equal(h.record.deliveredKwh, 4.1);
+  }
+});
 test('refresh validates initial physical bounds before offering any IO candidate', () => {
   const h = rig(null); h.send('evStatus', 1, 2020000);
   h.pair(10, 10, 2020000); h.evaluate(false);
