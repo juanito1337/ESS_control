@@ -34,6 +34,12 @@ installation or user-provided registry fact.
   recorder exclusion for the two attribute-heavy bridge sensors.
 - `home-assistant/ess-shadow-dashboard.yaml`: full dashboard raw-editor YAML,
   four clearly named sections in German, responsive native cards.
+- `home-assistant/custom_templates/ess_shadow.jinja`: one native shared
+  `snapshot()` macro, yielding a JSON display model used via `from_json` by
+  Markdown cards. Centralize freshness, translation and plan guards here rather
+  than repeating them across cards. Native HA custom templates need no add-on;
+  install under config/custom_templates and load with the supervised HA restart
+  already needed for the sensor package. Later edits need native template reload.
 - `home-assistant/README.md`: short installation, configuration-check, actual-ID
   collision handling, removal, compatibility and honest verification limits.
 - `home-assistant/tests/`: Python unittest tests using installed PyYAML/Jinja2
@@ -134,7 +140,9 @@ Fixed display constants may identify product rules (10kWh/weekday07Berlin/
 
 ## Verification
 
-TDD tests exercise shipped YAML templates, not a parallel dashboard implementation:
+TDD tests exercise shipped YAML/templates and the imported shared macro, not a
+parallel dashboard implementation. The limited helper uses a FileSystemLoader
+for this shipped directory and implements documented JSON filters as needed:
 old/new payloads, known restart gate, no data, stale/expired/future/malformed
 timestamps, schema/state mismatch, telemetry offline, null vs zero, negative
 price/cost, partial/empty plans, all144cycles, timezones/DST and actual-hour
