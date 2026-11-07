@@ -56,7 +56,7 @@ mqtt:
       device_class: power
       state_class: measurement
       availability_mode: all
-      availability:
+      availability: &telemetry_availability
         - topic: ess_control/cerbo/availability
         - topic: ess_control/cerbo/status
           value_template: >-
@@ -78,13 +78,7 @@ mqtt:
       unit_of_measurement: kWh
       device_class: energy
       availability_mode: all
-      availability:
-        - topic: ess_control/cerbo/availability
-        - topic: ess_control/cerbo/status
-          value_template: >-
-            {% set p = value_json if value_json is defined and value_json is mapping else {} %}
-            {{ 'online' if p.get('schema_version') == 1 and p.get('schema_version') is not boolean
-               and p.get('telemetry_availability') == 'online' else 'offline' }}
+      availability: *telemetry_availability
       expire_after: 30
 
     - name: ESS Shadow Batteriespeicher SoC
@@ -100,13 +94,7 @@ mqtt:
       device_class: battery
       state_class: measurement
       availability_mode: all
-      availability:
-        - topic: ess_control/cerbo/availability
-        - topic: ess_control/cerbo/status
-          value_template: >-
-            {% set p = value_json if value_json is defined and value_json is mapping else {} %}
-            {{ 'online' if p.get('schema_version') == 1 and p.get('schema_version') is not boolean
-               and p.get('telemetry_availability') == 'online' else 'offline' }}
+      availability: *telemetry_availability
       expire_after: 30
 
     - name: ESS Shadow Mindest SoC
@@ -122,13 +110,7 @@ mqtt:
       state_class: measurement
       icon: mdi:battery-lock
       availability_mode: all
-      availability:
-        - topic: ess_control/cerbo/availability
-        - topic: ess_control/cerbo/status
-          value_template: >-
-            {% set p = value_json if value_json is defined and value_json is mapping else {} %}
-            {{ 'online' if p.get('schema_version') == 1 and p.get('schema_version') is not boolean
-               and p.get('telemetry_availability') == 'online' else 'offline' }}
+      availability: *telemetry_availability
       expire_after: 30
 
     # Tariff data is independent of telemetry and overall planning availability.
