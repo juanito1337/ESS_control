@@ -109,6 +109,9 @@ post-cutover E/T/status queue independently of the old observer; overflow aborts
 Successful seed uses frozen proof samples and used-revision watermarks, serial
 high-water >=all captured revisions, and replays that queue. Thus no receipt is
 silently erased or reused to establish a false new identity.
+Input-red/catch events also increment a monotonic runtime inputFaultSerial;
+recovery pins this epoch, so a fault followed by healthy samples cannot vanish
+between guards. This avoids embedding the full reducer in every status adapter.
 
 Read both current slots and an audit destination through correlated Core binary
 file-in requests. Preserve original raw bytes/base64 or null for missing. Require
@@ -137,6 +140,18 @@ acks and all unchanged fresh guards succeed. Seed initialized live disconnected
 observer continuity with accepted samples/revisions; retain all post-cutover
 events. Subsequent replug still needs existing reset/anchor/two-pair proof.
 After any later restart, existing restart uncertainty remains intact.
+
+Write serialization must survive config-only redeploys: keep one bounded shared
+write fence in flow context outside rt (not cleared by initialize) for ordinary
+and recovery writes. Acquire before emitting a write; no second writer may run
+until its exact correlated raw readback. Errors keep an unknown-outcome fence
+closed rather than silently allowing retries. An old-generation exact callback
+may settle its own fence but cannot activate or initialize the new runtime;
+invalidate current ledger readiness so a fresh boot/source read is required.
+Operator-config Function initialization increments a separate config version,
+included in the recovery fingerprint even for modified-node-only redeploys.
+Already-issued callbacks must still be processed for actual committed state,
+even when an attempt is failed/expired; no new PREVIEW may discard pending I/O.
 
 Expose bounded recovery phase/reason in context and optionally status as fixed
 allowlisted recovery_status/recovery_reason, never free-form operator references.
