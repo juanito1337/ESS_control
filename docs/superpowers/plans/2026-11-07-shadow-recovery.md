@@ -76,7 +76,7 @@ Context additionally supplies inputFaultSerial (safe nonnegative integer). Pin i
 
 ## Task 4: Manual recovery controls and exact file adapter
 
-**Files:** scripts/build-ess-shadow-flow.mjs, create scripts/ess-shadow-recovery-adapter.mjs for generated adapter code, flows-ess-shadow.json, src/ess-shadow/mqtt-payload.mjs if fixed recovery status fields needed; new tests/ess-shadow-recovery-flow.test.mjs and existing graph/projection tests.
+**Files:** scripts/build-ess-shadow-flow.mjs, create scripts/ess-shadow-recovery-adapter.mjs for generated adapter code and optionally scripts/ess-shadow-write-fence-adapter.mjs for the shared generated fence helpers, extend scripts/ess-shadow-status-adapters.mjs for input-fault epoch/fence handling, flows-ess-shadow.json, src/ess-shadow/mqtt-payload.mjs if fixed recovery status fields needed; new tests/ess-shadow-recovery-flow.test.mjs and existing graph/projection tests.
 
 **Interfaces:** Consume Task3 API and Task2 scoped topology. Add one local operator Function with disabled/null facts, manual PREVIEW/APPLY injects once:false/repeat:'', and dedicated binary reader/Core overwrite writer/readback adapter nodes. Only reducer-authorized paths/bytes are emitted. Real SAMPLE events synchronously call recovery reducer in router BEFORE observer records/drops them; no deferred message path may erase excursions. Planner ticks/checks freshness; block ordinary I/O and all usable plans while recovery is active. Adapter contexts fingerprint validated site config and current operator facts. No edit/redeploy between PREVIEW and APPLY is necessary. Emit only bounded fixed recovery phase/reason to context/optional status; never operator references to MQTT/debug.
 
