@@ -35,8 +35,11 @@
 
 **Interfaces:** normalizeTariff keeps ok as full planning eligibility and adds currentOk to all results. On a fully validated short horizon preserve intervals/currentPrice/fetchedAtMs/ageMs/coverageEndMs with currentOk:true, ok:false, PRICE_HORIZON_INCOMPLETE. Add only sanitized allowlisted tariff_reason to status. Keep planner strict. Retain sanitized failure results, tick freshness/current-interval diagnostic and current price independent of session state. Fixed new codes PRICE_HTTP_UNAUTHORIZED (401/403), PRICE_HTTP_ERROR (other non200), PRICE_JSON_INVALID and PRICE_TRANSPORT_ERROR; never propagate upstream body/status/error text. Stale generations/requests cannot change either price or reason.
 
+Discovery also adds shared software-device metadata to all existing eleven entities: identifiers:['ess_control_cerbo_shadow'], name:'Cerbo ESS + EV Shadow', manufacturer:'ESS_control', model:'Passive ESS/EV planner'. Preserve every existing unique ID/config topic/entity count. This corrects observed missing device grouping; no control entity is added.
+
 - [ ] RED: Saturday2026-11-07T13:04:38.259Z today/tomorrow data ending2026-11-08T23:00Z must show current price/age but remain ineligible for Monday2026-11-09T06:00Z deadline. Under restart uncertainty keep session reason, invalid plan and empty cycles while exposing tariff_reason.
 - [ ] RED: missing/GraphQL/home-count/invalid-value/gap/mixed cadence/future time/stale data suppress price; negative/zero valid prices work. Tick advances current interval, expires price, detects uncovered now. Auth/HTTP/JSON/transport failures erase old usable data with fixed codes. Spoofed codes/objects cannot leak text or alter allowlist/entity count.
+- [ ] RED: all11 discovery payloads reference one valid named software device while existing unique IDs/topics/count stay unchanged; no control entity or extra publish topic.
 - [ ] Implement minimal normalization, adapter and projection changes. Preserve HTTP credentials/request provenance and all planner checks. Update only obsolete expectations justified by independent display semantics.
 - [ ] Regenerate shadow, focused then full verification, commit and report RED/GREEN evidence and current public contract.
 

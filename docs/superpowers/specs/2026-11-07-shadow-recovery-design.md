@@ -53,7 +53,12 @@ adds allowlisted tariff_reason. HTTP401/403, other HTTP, bad JSON and transport
 failures get distinct fixed codes, never body/error text. Existing reason remains
 session dominated. Current price can be visible while plan is invalid/offline.
 Keep schema_version1, eleven discovery entities, exact topic allowlist, TTLs and
-publication rates. Negative/zero valid prices remain displayable.
+publication rates. Negative/zero valid prices remain displayable. Associate all
+eleven existing entities with one software device via device metadata:
+identifiers:['ess_control_cerbo_shadow'], name:'Cerbo ESS + EV Shadow',
+manufacturer:'ESS_control', model:'Passive ESS/EV planner'. Existing unique IDs
+and config topics stay unchanged. Current source lacks device metadata, which
+explains why entity discovery alone does not create a grouped Shadow device.
 
 ## Import-safe error paths
 
