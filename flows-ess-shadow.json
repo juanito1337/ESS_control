@@ -1010,74 +1010,46 @@
     "wires": []
   },
   {
-    "id": "shadow-catch",
+    "id": "shadow-catch-broker",
     "type": "catch",
     "z": "ess-shadow-tab",
-    "name": "Reduce caught envelopes",
+    "name": "Scoped broker errors",
     "scope": [
-      "shadow-tibber-http",
-      "shadow-ledger-write",
-      "shadow-input-soc",
-      "shadow-input-minSoc",
-      "shadow-input-evStatus",
-      "shadow-input-evMode",
-      "shadow-input-evSetCurrent",
-      "shadow-input-evMaxCurrent",
-      "shadow-input-evCurrent",
-      "shadow-input-evPower",
-      "shadow-input-evL1Power",
-      "shadow-input-evL2Power",
-      "shadow-input-evL3Power",
-      "shadow-input-evSessionEnergy",
-      "shadow-input-evSessionTime"
+      "shadow-mqtt-runtime",
+      "shadow-mqtt-retained"
     ],
     "uncaught": false,
     "x": 160,
     "y": 1160,
     "wires": [
       [
-        "shadow-io-error"
+        "shadow-error-broker"
       ]
     ]
   },
   {
-    "id": "shadow-status",
+    "id": "shadow-status-broker",
     "type": "status",
     "z": "ess-shadow-tab",
-    "name": "Reduce connection status envelopes",
+    "name": "Scoped broker status",
     "scope": [
-      "shadow-tibber-http",
-      "shadow-ledger-write",
       "shadow-mqtt-runtime",
-      "shadow-mqtt-retained",
-      "shadow-input-soc",
-      "shadow-input-minSoc",
-      "shadow-input-evStatus",
-      "shadow-input-evMode",
-      "shadow-input-evSetCurrent",
-      "shadow-input-evMaxCurrent",
-      "shadow-input-evCurrent",
-      "shadow-input-evPower",
-      "shadow-input-evL1Power",
-      "shadow-input-evL2Power",
-      "shadow-input-evL3Power",
-      "shadow-input-evSessionEnergy",
-      "shadow-input-evSessionTime"
+      "shadow-mqtt-retained"
     ],
     "x": 460,
     "y": 1160,
     "wires": [
       [
-        "shadow-io-error"
+        "shadow-error-broker"
       ]
     ]
   },
   {
-    "id": "shadow-io-error",
+    "id": "shadow-error-broker",
     "type": "function",
     "z": "ess-shadow-tab",
-    "name": "Discard all error / status text",
-    "func": "\nconst rt = flow.get('essShadow');\nconst source = msg.error?.source?.id || msg.status?.source?.id;\n// Transport status can arrive before the BOOT/config Inject creates runtime.\n// Keep it across configuration initialization; BOOT is not a connection proof.\nif (['shadow-mqtt-runtime', 'shadow-mqtt-retained'].includes(source)) {\n  const connected = !msg.error && msg.status?.fill === 'green';\n  const changed = connected && flow.get('essShadowBrokerConnected') !== true;\n  flow.set('essShadowBrokerConnected', connected);\n  // Retain connection intent until publication after BOTH boot reads, even\n  // when storage is invalid. A later outage cancels the pending announcement.\n  if (changed || !connected) flow.set('essShadowBrokerAnnouncementPending', connected);\n  if (!rt) return null;\n  rt.brokerConnected = connected;\n  flow.set('essShadow', rt);\n  return changed ? { event: { type: 'BROKER_CONNECTED' } } : null;\n}\nif (!rt) return null;\nif (source === 'shadow-tibber-http') {\n  const pending = rt.httpPending;\n  if (!msg.error || !pending || pending.generation !== rt.generation ||\n      msg.generation !== rt.generation || msg.requestId !== pending.id) return null;\n  rt.httpPending = null;\n  rt.tariff = { ok: false, currentOk: false, code: 'PRICE_TRANSPORT_ERROR',\n    intervalMinutes: null, intervals: [], currentPrice: null,\n    fetchedAtMs: pending.startedAtMs, ageMs: Date.now() - pending.startedAtMs, coverageEndMs: null };\n  flow.set('essShadow', rt);\n  return { event: { type: 'PRICE_INVALID' } };\n}\nif (['shadow-ledger-write', 'shadow-ledger-readback'].includes(source)) {\n  const io = rt.io;\n  if (!msg.error || !io || io.generation !== rt.generation || msg.generation !== rt.generation ||\n      msg.requestId !== io.id || msg.filename !== io.filename) return null;\n  rt.io = null; rt.ledger.ready = false;\n  flow.set('essShadow', rt);\n  return { event: { type: 'TICK' } };\n}\nconst inputKeys = {\"shadow-input-soc\":\"soc\",\"shadow-input-minSoc\":\"minSoc\",\"shadow-input-evStatus\":\"evStatus\",\"shadow-input-evMode\":\"evMode\",\"shadow-input-evSetCurrent\":\"evSetCurrent\",\"shadow-input-evMaxCurrent\":\"evMaxCurrent\",\"shadow-input-evCurrent\":\"evCurrent\",\"shadow-input-evPower\":\"evPower\",\"shadow-input-evL1Power\":\"evL1Power\",\"shadow-input-evL2Power\":\"evL2Power\",\"shadow-input-evL3Power\":\"evL3Power\",\"shadow-input-evSessionEnergy\":\"evSessionEnergy\",\"shadow-input-evSessionTime\":\"evSessionTime\"};\nif (Object.hasOwn(inputKeys, source) && (msg.error || msg.status?.fill === 'red')) {\n  delete rt.samples[inputKeys[source]];\n  flow.set('essShadow', rt);\n  return { event: { type: 'TELEMETRY_INVALID' } };\n}\nreturn null;\n",
+    "name": "Sanitize broker envelopes",
+    "func": "const rt = flow.get('essShadow');\n\n// Status may arrive before BOOT/config creates runtime. Preserve both the\n// connection state and pending announcement across that initialization.\nconst connected = !msg.error && msg.status?.fill === 'green';\nconst changed = connected && flow.get('essShadowBrokerConnected') !== true;\nflow.set('essShadowBrokerConnected', connected);\nif (changed || !connected) flow.set('essShadowBrokerAnnouncementPending', connected);\nif (!rt) return null;\nrt.brokerConnected = connected;\nflow.set('essShadow', rt);\nreturn changed ? { event: { type: 'BROKER_CONNECTED' } } : null;\n",
     "outputs": 1,
     "timeout": 0,
     "noerr": 0,
@@ -1093,13 +1065,808 @@
     ]
   },
   {
+    "id": "shadow-catch-http",
+    "type": "catch",
+    "z": "ess-shadow-tab",
+    "name": "Scoped http errors",
+    "scope": [
+      "shadow-tibber-http"
+    ],
+    "uncaught": false,
+    "x": 1060,
+    "y": 1160,
+    "wires": [
+      [
+        "shadow-error-http"
+      ]
+    ]
+  },
+  {
+    "id": "shadow-status-http",
+    "type": "status",
+    "z": "ess-shadow-tab",
+    "name": "Scoped http status",
+    "scope": [
+      "shadow-tibber-http"
+    ],
+    "x": 160,
+    "y": 1250,
+    "wires": [
+      [
+        "shadow-error-http"
+      ]
+    ]
+  },
+  {
+    "id": "shadow-error-http",
+    "type": "function",
+    "z": "ess-shadow-tab",
+    "name": "Sanitize http envelopes",
+    "func": "const rt = flow.get('essShadow');\n\nif (!rt) return null;\nconst pending = rt.httpPending;\nif (!msg.error || !pending || pending.generation !== rt.generation ||\n    msg.generation !== rt.generation || msg.requestId !== pending.id) return null;\nrt.httpPending = null;\nrt.tariff = { ok: false, currentOk: false, code: 'PRICE_TRANSPORT_ERROR',\n  intervalMinutes: null, intervals: [], currentPrice: null,\n  fetchedAtMs: pending.startedAtMs, ageMs: Date.now() - pending.startedAtMs, coverageEndMs: null };\nflow.set('essShadow', rt);\nreturn { event: { type: 'PRICE_INVALID' } };\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 460,
+    "y": 1250,
+    "wires": [
+      [
+        "shadow-planner"
+      ]
+    ]
+  },
+  {
+    "id": "shadow-catch-ledger",
+    "type": "catch",
+    "z": "ess-shadow-tab",
+    "name": "Scoped ledger errors",
+    "scope": [
+      "shadow-ledger-write"
+    ],
+    "uncaught": false,
+    "x": 760,
+    "y": 1250,
+    "wires": [
+      [
+        "shadow-error-ledger"
+      ]
+    ]
+  },
+  {
+    "id": "shadow-status-ledger",
+    "type": "status",
+    "z": "ess-shadow-tab",
+    "name": "Scoped ledger status",
+    "scope": [
+      "shadow-ledger-write"
+    ],
+    "x": 1060,
+    "y": 1250,
+    "wires": [
+      [
+        "shadow-error-ledger"
+      ]
+    ]
+  },
+  {
+    "id": "shadow-error-ledger",
+    "type": "function",
+    "z": "ess-shadow-tab",
+    "name": "Sanitize ledger envelopes",
+    "func": "const rt = flow.get('essShadow');\n\nif (!rt) return null;\nconst io = rt.io;\nif (!msg.error || !io || io.generation !== rt.generation || msg.generation !== rt.generation ||\n    msg.requestId !== io.id || msg.filename !== io.filename) return null;\nrt.io = null; rt.ledger.ready = false;\nflow.set('essShadow', rt);\nreturn { event: { type: 'TICK' } };\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 160,
+    "y": 1340,
+    "wires": [
+      [
+        "shadow-planner"
+      ]
+    ]
+  },
+  {
+    "id": "shadow-catch-telemetry-soc",
+    "type": "catch",
+    "z": "ess-shadow-tab",
+    "name": "Scoped telemetry-soc errors",
+    "scope": [
+      "shadow-input-soc"
+    ],
+    "uncaught": false,
+    "x": 460,
+    "y": 1340,
+    "wires": [
+      [
+        "shadow-error-telemetry-soc"
+      ]
+    ]
+  },
+  {
+    "id": "shadow-status-telemetry-soc",
+    "type": "status",
+    "z": "ess-shadow-tab",
+    "name": "Scoped telemetry-soc status",
+    "scope": [
+      "shadow-input-soc"
+    ],
+    "x": 760,
+    "y": 1340,
+    "wires": [
+      [
+        "shadow-error-telemetry-soc"
+      ]
+    ]
+  },
+  {
+    "id": "shadow-error-telemetry-soc",
+    "type": "function",
+    "z": "ess-shadow-tab",
+    "name": "Sanitize telemetry-soc envelopes",
+    "func": "const rt = flow.get('essShadow');\n\nif (!rt || !(msg.error || msg.status?.fill === 'red')) return null;\ndelete rt.samples[\"soc\"];\nflow.set('essShadow', rt);\nreturn { event: { type: 'TELEMETRY_INVALID' } };\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 1060,
+    "y": 1340,
+    "wires": [
+      [
+        "shadow-planner"
+      ]
+    ]
+  },
+  {
+    "id": "shadow-catch-telemetry-minSoc",
+    "type": "catch",
+    "z": "ess-shadow-tab",
+    "name": "Scoped telemetry-minSoc errors",
+    "scope": [
+      "shadow-input-minSoc"
+    ],
+    "uncaught": false,
+    "x": 160,
+    "y": 1430,
+    "wires": [
+      [
+        "shadow-error-telemetry-minSoc"
+      ]
+    ]
+  },
+  {
+    "id": "shadow-status-telemetry-minSoc",
+    "type": "status",
+    "z": "ess-shadow-tab",
+    "name": "Scoped telemetry-minSoc status",
+    "scope": [
+      "shadow-input-minSoc"
+    ],
+    "x": 460,
+    "y": 1430,
+    "wires": [
+      [
+        "shadow-error-telemetry-minSoc"
+      ]
+    ]
+  },
+  {
+    "id": "shadow-error-telemetry-minSoc",
+    "type": "function",
+    "z": "ess-shadow-tab",
+    "name": "Sanitize telemetry-minSoc envelopes",
+    "func": "const rt = flow.get('essShadow');\n\nif (!rt || !(msg.error || msg.status?.fill === 'red')) return null;\ndelete rt.samples[\"minSoc\"];\nflow.set('essShadow', rt);\nreturn { event: { type: 'TELEMETRY_INVALID' } };\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 760,
+    "y": 1430,
+    "wires": [
+      [
+        "shadow-planner"
+      ]
+    ]
+  },
+  {
+    "id": "shadow-catch-telemetry-evStatus",
+    "type": "catch",
+    "z": "ess-shadow-tab",
+    "name": "Scoped telemetry-evStatus errors",
+    "scope": [
+      "shadow-input-evStatus"
+    ],
+    "uncaught": false,
+    "x": 1060,
+    "y": 1430,
+    "wires": [
+      [
+        "shadow-error-telemetry-evStatus"
+      ]
+    ]
+  },
+  {
+    "id": "shadow-status-telemetry-evStatus",
+    "type": "status",
+    "z": "ess-shadow-tab",
+    "name": "Scoped telemetry-evStatus status",
+    "scope": [
+      "shadow-input-evStatus"
+    ],
+    "x": 160,
+    "y": 1520,
+    "wires": [
+      [
+        "shadow-error-telemetry-evStatus"
+      ]
+    ]
+  },
+  {
+    "id": "shadow-error-telemetry-evStatus",
+    "type": "function",
+    "z": "ess-shadow-tab",
+    "name": "Sanitize telemetry-evStatus envelopes",
+    "func": "const rt = flow.get('essShadow');\n\nif (!rt || !(msg.error || msg.status?.fill === 'red')) return null;\ndelete rt.samples[\"evStatus\"];\nflow.set('essShadow', rt);\nreturn { event: { type: 'TELEMETRY_INVALID' } };\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 460,
+    "y": 1520,
+    "wires": [
+      [
+        "shadow-planner"
+      ]
+    ]
+  },
+  {
+    "id": "shadow-catch-telemetry-evMode",
+    "type": "catch",
+    "z": "ess-shadow-tab",
+    "name": "Scoped telemetry-evMode errors",
+    "scope": [
+      "shadow-input-evMode"
+    ],
+    "uncaught": false,
+    "x": 760,
+    "y": 1520,
+    "wires": [
+      [
+        "shadow-error-telemetry-evMode"
+      ]
+    ]
+  },
+  {
+    "id": "shadow-status-telemetry-evMode",
+    "type": "status",
+    "z": "ess-shadow-tab",
+    "name": "Scoped telemetry-evMode status",
+    "scope": [
+      "shadow-input-evMode"
+    ],
+    "x": 1060,
+    "y": 1520,
+    "wires": [
+      [
+        "shadow-error-telemetry-evMode"
+      ]
+    ]
+  },
+  {
+    "id": "shadow-error-telemetry-evMode",
+    "type": "function",
+    "z": "ess-shadow-tab",
+    "name": "Sanitize telemetry-evMode envelopes",
+    "func": "const rt = flow.get('essShadow');\n\nif (!rt || !(msg.error || msg.status?.fill === 'red')) return null;\ndelete rt.samples[\"evMode\"];\nflow.set('essShadow', rt);\nreturn { event: { type: 'TELEMETRY_INVALID' } };\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 160,
+    "y": 1610,
+    "wires": [
+      [
+        "shadow-planner"
+      ]
+    ]
+  },
+  {
+    "id": "shadow-catch-telemetry-evSetCurrent",
+    "type": "catch",
+    "z": "ess-shadow-tab",
+    "name": "Scoped telemetry-evSetCurrent errors",
+    "scope": [
+      "shadow-input-evSetCurrent"
+    ],
+    "uncaught": false,
+    "x": 460,
+    "y": 1610,
+    "wires": [
+      [
+        "shadow-error-telemetry-evSetCurrent"
+      ]
+    ]
+  },
+  {
+    "id": "shadow-status-telemetry-evSetCurrent",
+    "type": "status",
+    "z": "ess-shadow-tab",
+    "name": "Scoped telemetry-evSetCurrent status",
+    "scope": [
+      "shadow-input-evSetCurrent"
+    ],
+    "x": 760,
+    "y": 1610,
+    "wires": [
+      [
+        "shadow-error-telemetry-evSetCurrent"
+      ]
+    ]
+  },
+  {
+    "id": "shadow-error-telemetry-evSetCurrent",
+    "type": "function",
+    "z": "ess-shadow-tab",
+    "name": "Sanitize telemetry-evSetCurrent envelopes",
+    "func": "const rt = flow.get('essShadow');\n\nif (!rt || !(msg.error || msg.status?.fill === 'red')) return null;\ndelete rt.samples[\"evSetCurrent\"];\nflow.set('essShadow', rt);\nreturn { event: { type: 'TELEMETRY_INVALID' } };\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 1060,
+    "y": 1610,
+    "wires": [
+      [
+        "shadow-planner"
+      ]
+    ]
+  },
+  {
+    "id": "shadow-catch-telemetry-evMaxCurrent",
+    "type": "catch",
+    "z": "ess-shadow-tab",
+    "name": "Scoped telemetry-evMaxCurrent errors",
+    "scope": [
+      "shadow-input-evMaxCurrent"
+    ],
+    "uncaught": false,
+    "x": 160,
+    "y": 1700,
+    "wires": [
+      [
+        "shadow-error-telemetry-evMaxCurrent"
+      ]
+    ]
+  },
+  {
+    "id": "shadow-status-telemetry-evMaxCurrent",
+    "type": "status",
+    "z": "ess-shadow-tab",
+    "name": "Scoped telemetry-evMaxCurrent status",
+    "scope": [
+      "shadow-input-evMaxCurrent"
+    ],
+    "x": 460,
+    "y": 1700,
+    "wires": [
+      [
+        "shadow-error-telemetry-evMaxCurrent"
+      ]
+    ]
+  },
+  {
+    "id": "shadow-error-telemetry-evMaxCurrent",
+    "type": "function",
+    "z": "ess-shadow-tab",
+    "name": "Sanitize telemetry-evMaxCurrent envelopes",
+    "func": "const rt = flow.get('essShadow');\n\nif (!rt || !(msg.error || msg.status?.fill === 'red')) return null;\ndelete rt.samples[\"evMaxCurrent\"];\nflow.set('essShadow', rt);\nreturn { event: { type: 'TELEMETRY_INVALID' } };\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 760,
+    "y": 1700,
+    "wires": [
+      [
+        "shadow-planner"
+      ]
+    ]
+  },
+  {
+    "id": "shadow-catch-telemetry-evCurrent",
+    "type": "catch",
+    "z": "ess-shadow-tab",
+    "name": "Scoped telemetry-evCurrent errors",
+    "scope": [
+      "shadow-input-evCurrent"
+    ],
+    "uncaught": false,
+    "x": 1060,
+    "y": 1700,
+    "wires": [
+      [
+        "shadow-error-telemetry-evCurrent"
+      ]
+    ]
+  },
+  {
+    "id": "shadow-status-telemetry-evCurrent",
+    "type": "status",
+    "z": "ess-shadow-tab",
+    "name": "Scoped telemetry-evCurrent status",
+    "scope": [
+      "shadow-input-evCurrent"
+    ],
+    "x": 160,
+    "y": 1790,
+    "wires": [
+      [
+        "shadow-error-telemetry-evCurrent"
+      ]
+    ]
+  },
+  {
+    "id": "shadow-error-telemetry-evCurrent",
+    "type": "function",
+    "z": "ess-shadow-tab",
+    "name": "Sanitize telemetry-evCurrent envelopes",
+    "func": "const rt = flow.get('essShadow');\n\nif (!rt || !(msg.error || msg.status?.fill === 'red')) return null;\ndelete rt.samples[\"evCurrent\"];\nflow.set('essShadow', rt);\nreturn { event: { type: 'TELEMETRY_INVALID' } };\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 460,
+    "y": 1790,
+    "wires": [
+      [
+        "shadow-planner"
+      ]
+    ]
+  },
+  {
+    "id": "shadow-catch-telemetry-evPower",
+    "type": "catch",
+    "z": "ess-shadow-tab",
+    "name": "Scoped telemetry-evPower errors",
+    "scope": [
+      "shadow-input-evPower"
+    ],
+    "uncaught": false,
+    "x": 760,
+    "y": 1790,
+    "wires": [
+      [
+        "shadow-error-telemetry-evPower"
+      ]
+    ]
+  },
+  {
+    "id": "shadow-status-telemetry-evPower",
+    "type": "status",
+    "z": "ess-shadow-tab",
+    "name": "Scoped telemetry-evPower status",
+    "scope": [
+      "shadow-input-evPower"
+    ],
+    "x": 1060,
+    "y": 1790,
+    "wires": [
+      [
+        "shadow-error-telemetry-evPower"
+      ]
+    ]
+  },
+  {
+    "id": "shadow-error-telemetry-evPower",
+    "type": "function",
+    "z": "ess-shadow-tab",
+    "name": "Sanitize telemetry-evPower envelopes",
+    "func": "const rt = flow.get('essShadow');\n\nif (!rt || !(msg.error || msg.status?.fill === 'red')) return null;\ndelete rt.samples[\"evPower\"];\nflow.set('essShadow', rt);\nreturn { event: { type: 'TELEMETRY_INVALID' } };\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 160,
+    "y": 1880,
+    "wires": [
+      [
+        "shadow-planner"
+      ]
+    ]
+  },
+  {
+    "id": "shadow-catch-telemetry-evL1Power",
+    "type": "catch",
+    "z": "ess-shadow-tab",
+    "name": "Scoped telemetry-evL1Power errors",
+    "scope": [
+      "shadow-input-evL1Power"
+    ],
+    "uncaught": false,
+    "x": 460,
+    "y": 1880,
+    "wires": [
+      [
+        "shadow-error-telemetry-evL1Power"
+      ]
+    ]
+  },
+  {
+    "id": "shadow-status-telemetry-evL1Power",
+    "type": "status",
+    "z": "ess-shadow-tab",
+    "name": "Scoped telemetry-evL1Power status",
+    "scope": [
+      "shadow-input-evL1Power"
+    ],
+    "x": 760,
+    "y": 1880,
+    "wires": [
+      [
+        "shadow-error-telemetry-evL1Power"
+      ]
+    ]
+  },
+  {
+    "id": "shadow-error-telemetry-evL1Power",
+    "type": "function",
+    "z": "ess-shadow-tab",
+    "name": "Sanitize telemetry-evL1Power envelopes",
+    "func": "const rt = flow.get('essShadow');\n\nif (!rt || !(msg.error || msg.status?.fill === 'red')) return null;\ndelete rt.samples[\"evL1Power\"];\nflow.set('essShadow', rt);\nreturn { event: { type: 'TELEMETRY_INVALID' } };\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 1060,
+    "y": 1880,
+    "wires": [
+      [
+        "shadow-planner"
+      ]
+    ]
+  },
+  {
+    "id": "shadow-catch-telemetry-evL2Power",
+    "type": "catch",
+    "z": "ess-shadow-tab",
+    "name": "Scoped telemetry-evL2Power errors",
+    "scope": [
+      "shadow-input-evL2Power"
+    ],
+    "uncaught": false,
+    "x": 160,
+    "y": 1970,
+    "wires": [
+      [
+        "shadow-error-telemetry-evL2Power"
+      ]
+    ]
+  },
+  {
+    "id": "shadow-status-telemetry-evL2Power",
+    "type": "status",
+    "z": "ess-shadow-tab",
+    "name": "Scoped telemetry-evL2Power status",
+    "scope": [
+      "shadow-input-evL2Power"
+    ],
+    "x": 460,
+    "y": 1970,
+    "wires": [
+      [
+        "shadow-error-telemetry-evL2Power"
+      ]
+    ]
+  },
+  {
+    "id": "shadow-error-telemetry-evL2Power",
+    "type": "function",
+    "z": "ess-shadow-tab",
+    "name": "Sanitize telemetry-evL2Power envelopes",
+    "func": "const rt = flow.get('essShadow');\n\nif (!rt || !(msg.error || msg.status?.fill === 'red')) return null;\ndelete rt.samples[\"evL2Power\"];\nflow.set('essShadow', rt);\nreturn { event: { type: 'TELEMETRY_INVALID' } };\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 760,
+    "y": 1970,
+    "wires": [
+      [
+        "shadow-planner"
+      ]
+    ]
+  },
+  {
+    "id": "shadow-catch-telemetry-evL3Power",
+    "type": "catch",
+    "z": "ess-shadow-tab",
+    "name": "Scoped telemetry-evL3Power errors",
+    "scope": [
+      "shadow-input-evL3Power"
+    ],
+    "uncaught": false,
+    "x": 1060,
+    "y": 1970,
+    "wires": [
+      [
+        "shadow-error-telemetry-evL3Power"
+      ]
+    ]
+  },
+  {
+    "id": "shadow-status-telemetry-evL3Power",
+    "type": "status",
+    "z": "ess-shadow-tab",
+    "name": "Scoped telemetry-evL3Power status",
+    "scope": [
+      "shadow-input-evL3Power"
+    ],
+    "x": 160,
+    "y": 2060,
+    "wires": [
+      [
+        "shadow-error-telemetry-evL3Power"
+      ]
+    ]
+  },
+  {
+    "id": "shadow-error-telemetry-evL3Power",
+    "type": "function",
+    "z": "ess-shadow-tab",
+    "name": "Sanitize telemetry-evL3Power envelopes",
+    "func": "const rt = flow.get('essShadow');\n\nif (!rt || !(msg.error || msg.status?.fill === 'red')) return null;\ndelete rt.samples[\"evL3Power\"];\nflow.set('essShadow', rt);\nreturn { event: { type: 'TELEMETRY_INVALID' } };\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 460,
+    "y": 2060,
+    "wires": [
+      [
+        "shadow-planner"
+      ]
+    ]
+  },
+  {
+    "id": "shadow-catch-telemetry-evSessionEnergy",
+    "type": "catch",
+    "z": "ess-shadow-tab",
+    "name": "Scoped telemetry-evSessionEnergy errors",
+    "scope": [
+      "shadow-input-evSessionEnergy"
+    ],
+    "uncaught": false,
+    "x": 760,
+    "y": 2060,
+    "wires": [
+      [
+        "shadow-error-telemetry-evSessionEnergy"
+      ]
+    ]
+  },
+  {
+    "id": "shadow-status-telemetry-evSessionEnergy",
+    "type": "status",
+    "z": "ess-shadow-tab",
+    "name": "Scoped telemetry-evSessionEnergy status",
+    "scope": [
+      "shadow-input-evSessionEnergy"
+    ],
+    "x": 1060,
+    "y": 2060,
+    "wires": [
+      [
+        "shadow-error-telemetry-evSessionEnergy"
+      ]
+    ]
+  },
+  {
+    "id": "shadow-error-telemetry-evSessionEnergy",
+    "type": "function",
+    "z": "ess-shadow-tab",
+    "name": "Sanitize telemetry-evSessionEnergy envelopes",
+    "func": "const rt = flow.get('essShadow');\n\nif (!rt || !(msg.error || msg.status?.fill === 'red')) return null;\ndelete rt.samples[\"evSessionEnergy\"];\nflow.set('essShadow', rt);\nreturn { event: { type: 'TELEMETRY_INVALID' } };\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 160,
+    "y": 2150,
+    "wires": [
+      [
+        "shadow-planner"
+      ]
+    ]
+  },
+  {
+    "id": "shadow-catch-telemetry-evSessionTime",
+    "type": "catch",
+    "z": "ess-shadow-tab",
+    "name": "Scoped telemetry-evSessionTime errors",
+    "scope": [
+      "shadow-input-evSessionTime"
+    ],
+    "uncaught": false,
+    "x": 460,
+    "y": 2150,
+    "wires": [
+      [
+        "shadow-error-telemetry-evSessionTime"
+      ]
+    ]
+  },
+  {
+    "id": "shadow-status-telemetry-evSessionTime",
+    "type": "status",
+    "z": "ess-shadow-tab",
+    "name": "Scoped telemetry-evSessionTime status",
+    "scope": [
+      "shadow-input-evSessionTime"
+    ],
+    "x": 760,
+    "y": 2150,
+    "wires": [
+      [
+        "shadow-error-telemetry-evSessionTime"
+      ]
+    ]
+  },
+  {
+    "id": "shadow-error-telemetry-evSessionTime",
+    "type": "function",
+    "z": "ess-shadow-tab",
+    "name": "Sanitize telemetry-evSessionTime envelopes",
+    "func": "const rt = flow.get('essShadow');\n\nif (!rt || !(msg.error || msg.status?.fill === 'red')) return null;\ndelete rt.samples[\"evSessionTime\"];\nflow.set('essShadow', rt);\nreturn { event: { type: 'TELEMETRY_INVALID' } };\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 1060,
+    "y": 2150,
+    "wires": [
+      [
+        "shadow-planner"
+      ]
+    ]
+  },
+  {
     "id": "shadow-instructions",
     "type": "comment",
     "z": "ess-shadow-tab",
     "name": "READ ONLY: select inputs, enter site limits, configure local credentials",
     "info": "Core + Victron input nodes only. Broker account must be publish-only. Two session slots live in the Node-RED writable user directory; retain them across deployments. Both boot reads finish before publication. Discovery expires status after 30 seconds and plans after 180 seconds.",
-    "x": 1060,
-    "y": 1160,
+    "x": 160,
+    "y": 2240,
     "wires": []
   }
 ]

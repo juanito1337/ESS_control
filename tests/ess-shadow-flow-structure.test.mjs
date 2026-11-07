@@ -34,14 +34,51 @@ const priceBody = () => ({ data: { viewer: { homes: [{ currentSubscription: { pr
     startsAt: new Date(NOW + i * 3_600_000).toISOString() })), tomorrow: [],
 } } }] } } });
 
-function harness() {
+// Importers remap graph references, never arbitrary JavaScript strings.
+function importGraph(remapped) {
+  const ids = new Map(flow.map((node, index) => [node.id, remapped ? `import-${index}` : node.id]));
+  const nodes = structuredClone(flow).map(node => ({ ...node, id: ids.get(node.id),
+    ...(node.z && { z: ids.get(node.z) }),
+    ...(node.broker && { broker: ids.get(node.broker) }),
+    ...(node.wires && { wires: node.wires.map(output => output.map(id => ids.get(id))) }),
+    ...(node.scope && { scope: node.scope.map(id => ids.get(id)) }),
+  }));
+  assert.equal(new Set(ids.values()).size, flow.length);
+  for (const node of flow.filter(n => n.type === 'function')) {
+    assert.equal(nodes.find(n => n.id === ids.get(node.id)).func, node.func);
+  }
+  return { nodes, ids };
+}
+function harness(remapped = false) {
+  const { nodes, ids } = importGraph(remapped);
+  const graph = new Map(nodes.map(node => [node.id, node]));
   const values = new Map();
   let now = NOW;
   return {
+    nodes,
     get runtime() { return values.get('essShadow'); },
     time(value) { now = value; },
+    // Model Core's scoped delivery, then execute the generated wired adapter.
+    // The envelope's source is the actual emitting graph node, after import.
+    core(message) {
+      const kind = message.error ? 'catch' : 'status';
+      const field = kind === 'catch' ? 'error' : 'status';
+      const original = message[field]?.source?.id;
+      const sourceId = ids.get(original) ?? original;
+      const source = graph.get(sourceId);
+      const envelope = cloneEnvelope(message);
+      envelope[field] = { ...envelope[field], source: {
+        name: source?.name ?? 'foreign', type: source?.type ?? 'unknown',
+        ...envelope[field]?.source, id: sourceId,
+      } };
+      const ingresses = nodes.filter(n => n.type === kind && n.scope?.includes(sourceId));
+      const results = ingresses.flatMap(ingress => ingress.wires.flat().map(id => this.run(id, envelope)))
+        .filter(result => result !== null);
+      assert.ok(results.length <= 1, 'one source must not dispatch into multiple roles');
+      return results[0] ?? null;
+    },
     run(id, message = {}, field = 'func') {
-      const node = byId.get(id);
+      const node = graph.get(ids.get(id) ?? id);
       assert.equal(node?.type, 'function', `Missing executable ${id}`);
       return plain(new vm.Script(`(function () {\n${node[field]}\n})()`).runInNewContext({
         msg: cloneEnvelope(message), Buffer,
@@ -52,8 +89,7 @@ function harness() {
     },
   };
 }
-function configured() {
-  const h = harness();
+function configured(h = harness()) {
   h.run('shadow-config', {}, 'initialize');
   h.run('shadow-config', { topic: 'BOOT' });
   h.runtime.config = validConfig();
@@ -87,8 +123,7 @@ function prices(h) {
   const request = h.run('shadow-tibber-request');
   return h.run('shadow-tibber-response', { ...request, statusCode: 200, payload: priceBody() });
 }
-function ready() {
-  const h = configured();
+function ready(h = configured()) {
   boot(h);
   samples(h);
   samples(h);
@@ -100,6 +135,148 @@ function publish(h, result) {
 }
 const payloads = messages => messages.filter(m => m.topic).map(m => ({ ...m,
   payload: typeof m.payload === 'string' && m.payload.startsWith('{') ? JSON.parse(m.payload) : m.payload }));
+
+// Breaks caught: literal source-ID dispatch after import, mixed-role scopes,
+// payload-selected authority, lost correlation, and lost pre-init broker state.
+for (const remapped of [false, true]) {
+  const label = remapped ? 'remapped import' : 'original import';
+  const fresh = () => ready(configured(harness(remapped)));
+  const brokerStatus = (h, fill, source = 'shadow-mqtt-runtime') => h.core({
+    role: 'http', key: 'soc', payload: { role: 'ledger', key: 'minSoc' },
+    status: { source: { id: source, name: 'shadow-tibber-http', type: 'http request' }, fill, text: 'secret upstream text' },
+  });
+  for (const fill of ['red', 'green']) test(`${label}: broker ${fill} before init survives boot and deduplicates`, () => {
+    const h = harness(remapped);
+    assert.equal(brokerStatus(h, fill), null);
+    configured(h);
+    const booted = boot(h); samples(h); samples(h); prices(h);
+    const output = payloads(publish(h, h.run('shadow-planner', booted)));
+    assert.equal(h.runtime.brokerConnected, fill === 'green');
+    assert.equal(output.filter(m => m.topic.startsWith('homeassistant/')).length, fill === 'green' ? 11 : 0);
+    if (fill === 'red') {
+      const connected = brokerStatus(h, 'green');
+      assert.deepEqual(connected, { event: { type: 'BROKER_CONNECTED' } });
+      assert.equal(payloads(publish(h, h.run('shadow-planner', connected)))
+        .filter(m => m.topic.startsWith('homeassistant/')).length, 11);
+    }
+    assert.equal(brokerStatus(h, 'green', 'shadow-mqtt-retained'), null);
+    assert.equal(brokerStatus(h, 'red'), null);
+    assert.equal(h.runtime.brokerConnected, false);
+    assert.deepEqual(publish(h, h.run('shadow-planner', { event: { type: 'TICK' } })), []);
+    const reconnected = brokerStatus(h, 'green', 'shadow-mqtt-retained');
+    assert.deepEqual(reconnected, { event: { type: 'BROKER_CONNECTED' } });
+    const again = payloads(publish(h, h.run('shadow-planner', reconnected)));
+    assert.equal(again.filter(m => m.topic.startsWith('homeassistant/')).length, 11);
+    assert.equal(JSON.stringify(again).includes('secret'), false);
+    assert.equal(brokerStatus(h, 'green'), null);
+  });
+  for (const timing of ['before-config', 'before-reads', 'between-reads']) {
+    test(`${label}: early green waits for both invalid boot reads (${timing})`, () => {
+      const h = harness(remapped);
+      if (timing === 'before-config') assert.equal(brokerStatus(h, 'green'), null);
+      configured(h);
+      if (timing === 'before-reads') assert.deepEqual(publish(h, h.run('shadow-planner', brokerStatus(h, 'green'))), []);
+      const requests = h.run('shadow-ledger-start')[0];
+      assert.equal(h.run('shadow-publish', { kind: 'CONNECTED' }), null);
+      assert.equal(h.run('shadow-ledger-collect', { ...requests[0], payload: Buffer.from('{corrupt') }), null);
+      if (timing === 'between-reads') assert.deepEqual(publish(h, h.run('shadow-planner', brokerStatus(h, 'green'))), []);
+      assert.equal(h.run('shadow-publish', { kind: 'CONNECTED' }), null);
+      const booted = h.run('shadow-ledger-collect', { ...requests[1], error: { code: 'ENOENT' } });
+      const output = payloads(publish(h, h.run('shadow-planner', booted)));
+      assert.equal(output.filter(m => m.topic.startsWith('homeassistant/')).length, 11);
+      assert.equal(h.runtime.view.plan.status, 'PLAN_INVALID');
+      assert.equal(brokerStatus(h, 'green', 'shadow-mqtt-retained'), null);
+    });
+  }
+  test(`${label}: early outage cancels the pending broker announcement`, () => {
+    const h = harness(remapped);
+    brokerStatus(h, 'green'); brokerStatus(h, 'red'); configured(h);
+    assert.deepEqual(publish(h, h.run('shadow-planner', boot(h, '{corrupt', null))), []);
+    assert.equal(payloads(publish(h, h.run('shadow-planner', brokerStatus(h, 'green'))))
+      .filter(m => m.topic.startsWith('homeassistant/')).length, 11);
+  });
+  test(`${label}: only correlated HTTP catch erases the pending price`, () => {
+    const h = fresh();
+    const request = h.run('shadow-tibber-request');
+    const before = plain(h.runtime.tariff);
+    const error = { source: { id: 'shadow-tibber-http', name: 'shadow-mqtt-runtime', type: 'mqtt out' }, message: 'secret' };
+    for (const change of [{ requestId: 'old' }, { generation: request.generation - 1 }]) {
+      assert.equal(h.core({ ...request, ...change, error }), null);
+      assert.ok(h.runtime.httpPending);
+      assert.deepEqual(plain(h.runtime.tariff), before);
+    }
+    assert.equal(h.core({ ...request, status: { source: { id: 'shadow-tibber-http' }, fill: 'red' } }), null);
+    assert.deepEqual(h.core({ ...request, role: 'broker', key: 'soc', error }), { event: { type: 'PRICE_INVALID' } });
+    assert.equal(h.runtime.httpPending, null);
+    assert.equal(h.runtime.tariff.code, 'PRICE_TRANSPORT_ERROR');
+    assert.equal(h.runtime.tariff.currentOk, false);
+    assert.ok(h.runtime.samples.soc);
+    assert.equal(h.runtime.brokerConnected, null);
+    assert.equal(h.run('shadow-tibber-response', { ...request, statusCode: 200, payload: priceBody() }), null);
+    assert.equal(h.core({ ...request, error }), null);
+  });
+  test(`${label}: only correlated ledger catch invalidates the issued write`, () => {
+    const h = fresh(); samples(h, 3);
+    const write = h.run('shadow-planner', { event: { type: 'TICK' } })[0];
+    const error = { source: { id: 'shadow-ledger-write', name: 'shadow-tibber-http', type: 'http request' }, message: 'secret' };
+    const frozen = plain(h.runtime.io);
+    for (const change of [{ requestId: 'old' }, { generation: write.generation - 1 }, { filename: '/tmp/wrong' }]) {
+      assert.equal(h.core({ ...write, ...change, error }), null);
+      assert.deepEqual(plain(h.runtime.io), frozen);
+      assert.equal(h.runtime.ledger.ready, true);
+    }
+    assert.deepEqual(h.core({ ...write, error, role: 'http', key: 'soc' }), { event: { type: 'TICK' } });
+    assert.equal(h.runtime.io, null);
+    assert.equal(h.runtime.ledger.ready, false);
+    assert.equal(h.run('shadow-ledger-verify', readback(write)), null);
+    assert.ok(h.runtime.samples.soc);
+  });
+  for (const kind of ['status', 'error']) test(`${label}: all thirteen ${kind} envelopes invalidate only their scoped telemetry key`, () => {
+    const h = fresh();
+    const keys = ['soc', 'minSoc', 'evStatus', 'evMode', 'evSetCurrent', 'evMaxCurrent', 'evCurrent',
+      'evPower', 'evL1Power', 'evL2Power', 'evL3Power', 'evSessionEnergy', 'evSessionTime'];
+    for (const key of keys) {
+      samples(h);
+      assert.equal(h.core({ status: { source: { id: `shadow-input-${key}` }, fill: 'green' } }), null);
+      const untouched = plain(h.runtime.samples);
+      delete untouched[key];
+      const envelope = { role: 'broker', key: key === 'soc' ? 'minSoc' : 'soc',
+        payload: { role: 'http', key: 'evStatus' },
+        [kind]: { source: { id: `shadow-input-${key}`, name: 'shadow-mqtt-runtime', type: 'mqtt out' },
+          fill: 'red', message: 'secret', text: 'secret' } };
+      assert.deepEqual(h.core(envelope), { event: { type: 'TELEMETRY_INVALID' } });
+      assert.deepEqual(plain(h.runtime.samples), untouched);
+      assert.equal(h.runtime.brokerConnected, null);
+      assert.equal(h.runtime.tariff.code, 'OK');
+    }
+  });
+  test(`${label}: foreign sources and ordinary file-in errors never enter a scoped role`, () => {
+    const h = fresh();
+    const before = plain(h.runtime);
+    for (const id of ['foreign-source', 'shadow-ledger-read', 'shadow-ledger-readback', 'shadow-config']) {
+      for (const kind of ['status', 'error']) {
+        assert.equal(h.core({ role: 'broker', key: 'soc',
+          [kind]: { source: { id }, fill: 'green', message: 'secret' } }), null);
+      }
+    }
+    assert.deepEqual(plain(h.runtime), before);
+  });
+  test(`${label}: each reducer has only Core ingress from its own role`, () => {
+    const h = harness(remapped);
+    const graph = new Map(h.nodes.map(n => [n.id, n]));
+    for (const ingress of h.nodes.filter(n => ['catch', 'status'].includes(n.type))) {
+      assert.ok(ingress.scope?.length);
+      const scoped = ingress.scope.map(id => graph.get(id));
+      const roles = new Set(scoped.map(n => n.type === 'mqtt out' ? 'broker' : n.type === 'http request' ? 'http' : n.id));
+      assert.equal(roles.size, 1, 'one Core scope cannot grant multiple roles');
+      for (const target of ingress.wires.flat()) {
+        const parents = h.nodes.filter(n => n.wires?.flat().includes(target));
+        assert.ok(parents.every(n => ['catch', 'status'].includes(n.type)), 'reducer is reachable only from scoped Core nodes');
+        assert.deepEqual(new Set(parents.flatMap(n => n.scope)), new Set(ingress.scope));
+      }
+    }
+  });
+}
 
 test('shadow flow has no hardware writer, mqtt input or command topic', () => {
   assert.equal(flow.filter(n => n.type.startsWith('victron-output-')).length, 0);
@@ -397,13 +574,13 @@ for (const [name, envelope, code] of [
 ]) test(`${name} erases old price data and retains only its fixed reason`, () => {
   const h = ready();
   const request = h.run('shadow-tibber-request');
-  const id = name === 'transport' ? 'shadow-io-error' : 'shadow-tibber-response';
+  const receive = envelope => name === 'transport' ? h.core(envelope) : h.run('shadow-tibber-response', envelope);
   const before = plain(h.runtime.tariff);
   for (const change of [{ requestId: 'old' }, { generation: request.generation - 1 }]) {
-    assert.equal(h.run(id, { ...request, ...change, ...envelope }), null);
+    assert.equal(receive({ ...request, ...change, ...envelope }), null);
     assert.deepEqual(plain(h.runtime.tariff), before);
   }
-  const event = h.run(id, { ...request, ...envelope });
+  const event = receive({ ...request, ...envelope });
   assert.equal(h.runtime.tariff?.code, code);
   assert.equal(h.runtime.tariff?.currentOk, false);
   assert.equal(h.runtime.tariff?.currentPrice, null);
@@ -437,8 +614,8 @@ test('hostile HTTP bodies, Catch errors and status text cannot reach Debug or MQ
   const event = h.run('shadow-tibber-response', { ...request, statusCode: 500,
     payload: 'test-secret-body', headers: { secret: 'test-secret-header' } });
   const events = [event,
-    h.run('shadow-io-error', { error: { source: { id: 'shadow-input-soc' }, message: 'test-secret-error' } }),
-    h.run('shadow-io-error', { status: { fill: 'red', source: { id: 'shadow-input-minSoc' }, text: 'test-secret-status' } }),
+    h.core({ error: { source: { id: 'shadow-input-soc' }, message: 'test-secret-error' } }),
+    h.core({ status: { fill: 'red', source: { id: 'shadow-input-minSoc' }, text: 'test-secret-status' } }),
   ];
   for (const safe of events) {
     assert.ok(safe);
@@ -447,7 +624,7 @@ test('hostile HTTP bodies, Catch errors and status text cannot reach Debug or MQ
     assert.equal(JSON.stringify(output).includes('test-secret'), false);
     assert.ok(output.every(m => !Object.hasOwn(m, 'error') && !Object.hasOwn(m, 'headers')));
   }
-  assert.equal(h.run('shadow-io-error', { status: { fill: 'red', source: { id: 'shadow-tibber-http' }, text: 'test-secret' } }), null);
+  assert.equal(h.core({ status: { fill: 'red', source: { id: 'shadow-tibber-http' }, text: 'test-secret' } }), null);
 });
 
 test('only matching file and HTTP Catch failures can invalidate a current transaction', () => {
@@ -456,13 +633,13 @@ test('only matching file and HTTP Catch failures can invalidate a current transa
   const write = h.run('shadow-planner', { event: { type: 'TICK' } })[0];
   const request = h.run('shadow-tibber-request');
   for (const change of [{ requestId: 'old' }, { generation: write.generation - 1 }, { filename: '/tmp/other' }]) {
-    assert.equal(h.run('shadow-io-error', { ...write, ...change,
+    assert.equal(h.core({ ...write, ...change,
       error: { source: { id: 'shadow-ledger-write' }, message: 'secret' } }), null);
     assert.ok(h.runtime.io);
   }
-  assert.equal(h.run('shadow-io-error', { ...request, requestId: 'old',
+  assert.equal(h.core({ ...request, requestId: 'old',
     error: { source: { id: 'shadow-tibber-http' }, message: 'secret' } }), null);
-  const failed = h.run('shadow-io-error', { ...write,
+  const failed = h.core({ ...write,
     error: { source: { id: 'shadow-ledger-write' }, message: 'secret' } });
   assert.equal(JSON.stringify(failed).includes('secret'), false);
   assert.equal(h.runtime.io, null);
@@ -512,7 +689,7 @@ test('changed plans publish immediately and unchanged plans republish on the 60-
 
 test('broker reconnect republishes eleven definitions once across shared-output green statuses', () => {
   const h = ready(); publish(h, h.run('shadow-planner', { event: { type: 'BOOT' } }));
-  const status = (source, fill) => h.run('shadow-io-error', { payload: 'secret', headers: { secret: true },
+  const status = (source, fill) => h.core({ payload: 'secret', headers: { secret: true },
     status: { source: { id: source }, fill, text: 'secret' } });
   for (let connection = 0; connection < 2; connection++) {
     if (connection) status('shadow-mqtt-runtime', 'red');
@@ -530,7 +707,7 @@ test('broker reconnect republishes eleven definitions once across shared-output 
 for (const earlyFill of ['red', 'green']) {
   test(`broker ${earlyFill} before runtime creation survives configuration initialization`, () => {
     const h = harness();
-    const status = fill => h.run('shadow-io-error', { status: {
+    const status = fill => h.core({ status: {
       source: { id: 'shadow-mqtt-runtime' }, fill, text: 'secret' } });
     assert.equal(status(earlyFill), null);
     h.run('shadow-config', {}, 'initialize');
@@ -551,14 +728,14 @@ for (const earlyFill of ['red', 'green']) {
       assert.equal(during.filter(m => m.topic?.startsWith('homeassistant/')).length, 0);
     }
     assert.equal(status('green'), null, 'duplicate shared-broker status is not a reconnect');
-    assert.equal(h.run('shadow-io-error', { status: {
+    assert.equal(h.core({ status: {
       source: { id: 'shadow-mqtt-retained' }, fill: 'green' } }), null);
   });
 }
 for (const timing of ['before-config', 'before-reads', 'between-reads']) {
   test(`early green announces after corrupt boot (${timing})`, () => {
     const h = harness();
-    const status = fill => h.run('shadow-io-error', { status: {
+    const status = fill => h.core({ status: {
       source: { id: 'shadow-mqtt-runtime' }, fill } });
     if (timing === 'before-config') assert.equal(status('green'), null);
     h.run('shadow-config', {}, 'initialize');
@@ -582,7 +759,7 @@ for (const timing of ['before-config', 'before-reads', 'between-reads']) {
 }
 test('early green followed by outage cancels announcement until a fresh connection', () => {
   const h = harness();
-  const status = fill => h.run('shadow-io-error', { status: { source: { id: 'shadow-mqtt-runtime' }, fill } });
+  const status = fill => h.core({ status: { source: { id: 'shadow-mqtt-runtime' }, fill } });
   status('green'); status('red');
   h.run('shadow-config', {}, 'initialize'); h.run('shadow-config', { topic: 'BOOT' });
   h.runtime.config = validConfig();
@@ -611,7 +788,7 @@ test('shipping observer keeps an unpaired timer reset after flushing frozen ordi
 test('broker connection restores discovery even when storage is invalid', () => {
   const h = configured(); const booted = boot(h, '{corrupt', null);
   publish(h, h.run('shadow-planner', booted));
-  const connected = h.run('shadow-io-error', { status: { source: { id: 'shadow-mqtt-runtime' }, fill: 'green' } });
+  const connected = h.core({ status: { source: { id: 'shadow-mqtt-runtime' }, fill: 'green' } });
   const output = payloads(publish(h, h.run('shadow-planner', connected)));
   assert.equal(output.filter(m => m.topic.startsWith('homeassistant/')).length, 11);
   assert.equal(h.runtime.view.plan.status, 'PLAN_INVALID');
@@ -649,14 +826,14 @@ test('stalled IO retains its immutable candidate and bounds evidence with an exp
 });
 test('known broker outage emits no queued publications and reconnect publishes the current plan', () => {
   const h = ready(); publish(h, h.run('shadow-planner', { event: { type: 'BOOT' } }));
-  h.run('shadow-io-error', { status: { source: { id: 'shadow-mqtt-runtime' }, fill: 'red' } });
+  h.core({ status: { source: { id: 'shadow-mqtt-runtime' }, fill: 'red' } });
   const messages = [];
   for (let second = 10; second <= 120; second += 10) {
     refreshSamples(h, NOW + second * 1000);
     messages.push(...publish(h, h.run('shadow-planner', { event: { type: 'TICK' } })));
   }
   assert.equal(messages.length, 0);
-  const connected = h.run('shadow-io-error', { status: { source: { id: 'shadow-mqtt-runtime' }, fill: 'green' } });
+  const connected = h.core({ status: { source: { id: 'shadow-mqtt-runtime' }, fill: 'green' } });
   const restored = payloads(publish(h, h.run('shadow-planner', connected)));
   assert.equal(restored.filter(m => m.topic.startsWith('homeassistant/')).length, 11);
   assert.equal(restored.filter(m => m.topic.endsWith('/plan')).length, 1);
@@ -680,7 +857,7 @@ test('thirteen unchanged samples emit one status per ten seconds without invalid
 test('status allows one immediate invalid transition and reports recovery at next interval', () => {
   const h = ready(); publish(h, h.run('shadow-planner', { event: { type: 'TICK' } }));
   h.time(NOW + 1000);
-  const failed = h.run('shadow-io-error', { error: { source: { id: 'shadow-input-evStatus' } } });
+  const failed = h.core({ error: { source: { id: 'shadow-input-evStatus' } } });
   const invalid = payloads(publish(h, h.run('shadow-planner', failed)));
   assert.equal(invalid.filter(m => m.topic.endsWith('/status')).length, 1);
   assert.equal(invalid.find(m => m.topic.endsWith('/status')).payload.ev_connected, null);
@@ -723,7 +900,7 @@ test('pending IO freezes request bytes while later ordinary samples coalesce aft
   const h = ready(); samples(h, 2.01, NOW + 1000);
   const write = h.run('shadow-planner', { event: { type: 'TICK' } })[0];
   const io = plain(h.runtime.io);
-  h.run('shadow-io-error', { status: { source: { id: 'shadow-mqtt-runtime' }, fill: 'red' } });
+  h.core({ status: { source: { id: 'shadow-mqtt-runtime' }, fill: 'red' } });
   for (let second = 2; second <= 12; second++) {
     samples(h, 2 + second / 100, NOW + second * 1000);
     assert.equal(h.run('shadow-planner', { event: { type: 'TICK' } })[0], null);

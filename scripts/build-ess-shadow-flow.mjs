@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runtimePublishPolicy } from '../src/ess-shadow/mqtt-payload.mjs';
+import { buildScopedStatusAdapter } from './ess-shadow-status-adapters.mjs';
 
 const root = new URL('../', import.meta.url);
 const tab = 'ess-shadow-tab';
@@ -317,52 +318,6 @@ flow.set('essShadow', rt);
 return [runtime, retained, debug];
 `;
 
-const errorAdapter = `
-const rt = flow.get('essShadow');
-const source = msg.error?.source?.id || msg.status?.source?.id;
-// Transport status can arrive before the BOOT/config Inject creates runtime.
-// Keep it across configuration initialization; BOOT is not a connection proof.
-if (['shadow-mqtt-runtime', 'shadow-mqtt-retained'].includes(source)) {
-  const connected = !msg.error && msg.status?.fill === 'green';
-  const changed = connected && flow.get('essShadowBrokerConnected') !== true;
-  flow.set('essShadowBrokerConnected', connected);
-  // Retain connection intent until publication after BOTH boot reads, even
-  // when storage is invalid. A later outage cancels the pending announcement.
-  if (changed || !connected) flow.set('essShadowBrokerAnnouncementPending', connected);
-  if (!rt) return null;
-  rt.brokerConnected = connected;
-  flow.set('essShadow', rt);
-  return changed ? { event: { type: 'BROKER_CONNECTED' } } : null;
-}
-if (!rt) return null;
-if (source === 'shadow-tibber-http') {
-  const pending = rt.httpPending;
-  if (!msg.error || !pending || pending.generation !== rt.generation ||
-      msg.generation !== rt.generation || msg.requestId !== pending.id) return null;
-  rt.httpPending = null;
-  rt.tariff = { ok: false, currentOk: false, code: 'PRICE_TRANSPORT_ERROR',
-    intervalMinutes: null, intervals: [], currentPrice: null,
-    fetchedAtMs: pending.startedAtMs, ageMs: Date.now() - pending.startedAtMs, coverageEndMs: null };
-  flow.set('essShadow', rt);
-  return { event: { type: 'PRICE_INVALID' } };
-}
-if (['shadow-ledger-write', 'shadow-ledger-readback'].includes(source)) {
-  const io = rt.io;
-  if (!msg.error || !io || io.generation !== rt.generation || msg.generation !== rt.generation ||
-      msg.requestId !== io.id || msg.filename !== io.filename) return null;
-  rt.io = null; rt.ledger.ready = false;
-  flow.set('essShadow', rt);
-  return { event: { type: 'TICK' } };
-}
-const inputKeys = ${JSON.stringify(Object.fromEntries(inputs.map(([key]) => [`shadow-input-${key}`, key])))};
-if (Object.hasOwn(inputKeys, source) && (msg.error || msg.status?.fill === 'red')) {
-  delete rt.samples[inputKeys[source]];
-  flow.set('essShadow', rt);
-  return { event: { type: 'TELEMETRY_INVALID' } };
-}
-return null;
-`;
-
 export function buildEssShadowFlow() {
   const policy = runtimePublishPolicy();
   const nodes = [{ id: tab, type: 'tab', label: 'Cerbo ESS + EV shadow (READ ONLY)', disabled: false,
@@ -436,16 +391,19 @@ export function buildEssShadowFlow() {
     active: true, tosidebar: true, console: false, tostatus: false, complete: 'payload',
     targetType: 'msg', statusVal: '', statusType: 'auto',
   });
-  // File-in errors already use their normal output with correlation properties intact.
-  add('shadow-catch', 'catch', 'Reduce caught envelopes', [['shadow-io-error']], {
-    scope: ['shadow-tibber-http', 'shadow-ledger-write', ...inputs.map(([key]) => `shadow-input-${key}`)],
-    uncaught: false,
-  });
-  add('shadow-status', 'status', 'Reduce connection status envelopes', [['shadow-io-error']], {
-    scope: ['shadow-tibber-http', 'shadow-ledger-write', 'shadow-mqtt-runtime', 'shadow-mqtt-retained',
-      ...inputs.map(([key]) => `shadow-input-${key}`)],
-  });
-  fn('shadow-io-error', 'Discard all error / status text', errorAdapter, [['shadow-planner']]);
+  // Importers remap these Core scope/wire references. Each downstream Function
+  // has one build-time role/key, and no ordinary message path enters it.
+  const scopedRole = (suffix, role, scope, key = null) => {
+    const reducer = `shadow-error-${suffix}`;
+    add(`shadow-catch-${suffix}`, 'catch', `Scoped ${suffix} errors`, [[reducer]], { scope, uncaught: false });
+    add(`shadow-status-${suffix}`, 'status', `Scoped ${suffix} status`, [[reducer]], { scope });
+    fn(reducer, `Sanitize ${suffix} envelopes`, buildScopedStatusAdapter(role, key), [['shadow-planner']]);
+  };
+  scopedRole('broker', 'broker', ['shadow-mqtt-runtime', 'shadow-mqtt-retained']);
+  scopedRole('http', 'http', ['shadow-tibber-http']);
+  // File-in errors retain their normal correlated boot/readback output.
+  scopedRole('ledger', 'ledger', ['shadow-ledger-write']);
+  for (const [key] of inputs) scopedRole(`telemetry-${key}`, 'telemetry', [`shadow-input-${key}`], key);
   add('shadow-instructions', 'comment', 'READ ONLY: select inputs, enter site limits, configure local credentials', [], {
     info: 'Core + Victron input nodes only. Broker account must be publish-only. Two session slots live in the Node-RED writable user directory; retain them across deployments. Both boot reads finish before publication. Discovery expires status after 30 seconds and plans after 180 seconds.',
   });
