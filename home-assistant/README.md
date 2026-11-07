@@ -1,0 +1,121 @@
+# ESS Shadow in Home Assistant
+
+Native Anzeige für **Home Assistant 2026.11**, Zeitzone **Europe/Berlin**.
+Vier Bereiche: Überblick, Ladeplanung, 24-h-Istverlauf und Diagnose. Keine HACS-
+oder Custom-Card-Abhängigkeit, keine Steuerung. Bestehende Regler bleiben für die
+Anlage verantwortlich; Shadow schlägt nur Intervalle vor. Kein Node-RED-Import,
+keine erneute Serviceauswahl und keine Änderung von Token, MQTT-Konto oder Passwort.
+
+## Einmalig einrichten – gemeinsam beaufsichtigt
+
+1. HA-Konfiguration sichern. Die **bestehende MQTT-Integration** muss die Topics
+   `ess_control/cerbo/status`, `/plan` und `/availability` bereits lesen dürfen.
+   Vorhandene `homeassistant:`, `packages:`, `mqtt:` und `recorder:`-Einstellungen
+   prüfen und ergänzen, niemals durch diese Anleitung ersetzen oder doppelt
+   anlegen. Das Paket enthält nur zusätzliche Sensoren und zwei Recorder-Ausnahmen.
+2. [ess-shadow-package.yaml](ess-shadow-package.yaml) als
+   **`config/packages/ess_shadow.yaml`** kopieren. `config` meint das Verzeichnis
+   mit `configuration.yaml` (oft `/config`). Bei bereits vorhandenem
+   `homeassistant: packages: !include_dir_named packages` ist keine neue Zeile
+   nötig. Der Dateiname mit Unterstrich ergibt den gültigen Paketnamen
+   `ess_shadow`. Bei einer bestehenden Paketzuordnung dort nur ergänzen:
+
+   ```yaml
+   # Unter dem bereits vorhandenen homeassistant: / packages: ergänzen:
+   ess_shadow: !include packages/ess_shadow.yaml
+   ```
+
+   Nur falls noch gar keine Paketstruktur existiert, diese in den bestehenden
+   `homeassistant:`-Block aufnehmen (andere Einträge beibehalten):
+
+   ```yaml
+   homeassistant:
+     packages: !include_dir_named packages
+   ```
+
+   Vorhandene MQTT-Sensorlisten und Recorder-Filter behalten. Die Paketmechanik
+   führt passende Listen zusammen; bestehende Includes/Filter können dennoch
+   die gewünschte Historie begrenzen. Ausschließlich die beiden hinzugefügten
+   JSON-Brücken von Recorder ausschließen, keine Domains/Globs oder Include-
+   Regeln hinzufügen. Bestehende Ausschlüsse nicht löschen.
+3. [custom_templates/ess_shadow.jinja](custom_templates/ess_shadow.jinja) als
+   **`config/custom_templates/ess_shadow.jinja`** kopieren. Bestehende Dateien und
+   Paketnamen vorher auf Kollisionen prüfen; nicht überschreiben. Bei Umbenennung
+   der Makrodatei auch die drei Importe im Dashboard anpassen. Das gemeinsame
+   `snapshot()` ist eine native HA-Vorlage, kein Add-on.
+4. **HA-Konfiguration prüfen**, Fehler zuerst beheben, dann HA beaufsichtigt
+   neu starten. Damit werden Paket und Makro geladen. Spätere reine Makroänderungen
+   mit der nativen Aktion `homeassistant.reload_custom_templates` neu laden;
+   die Karten übernehmen sie bei der nächsten Aktualisierung. Diese Wartungsaktion
+   gehört nicht ins Dashboard und steuert die Anlage nicht.
+5. In HA die **acht tatsächlichen Entity-IDs** prüfen. `default_entity_id` ist nur
+   ein Vorschlag für die erste Anlage; Kollisionen oder Umbenennungen können
+   andere IDs erzeugen. Nicht mit alten Discovery-Sensoren verwechseln:
+
+   ```text
+   sensor.ess_shadow_status          sensor.ess_shadow_plan
+   sensor.ess_shadow_process         sensor.ess_shadow_ev_power
+   sensor.ess_shadow_session_energy  sensor.ess_shadow_battery_soc
+   sensor.ess_shadow_min_soc         sensor.ess_shadow_current_price
+   ```
+
+   Abweichende IDs in der kopierten Makrodatei (drei Brücken/Prozess-Zuordnungen),
+   im Dashboard (Kartenabhängigkeiten und fünf numerische Historien) und für die
+   **zwei** gezielten Recorder-Ausnahmen des Pakets ersetzen. Konfiguration nach
+   Anpassungen erneut prüfen. Keine vorhandene Entität zur Freimachung einer ID
+   löschen; bei bereits verwendeten Unique-IDs zuerst deren Herkunft klären.
+6. Unter Einstellungen → Dashboards ein **neues leeres Dashboard** anlegen;
+   bestehenden Namen/Pfad nicht übernehmen. Dessen Raw-Konfigurationseditor öffnen
+   und den gesamten Inhalt von [ess-shadow-dashboard.yaml](ess-shadow-dashboard.yaml)
+   einfügen. Kein vorhandenes Dashboard ersetzen. Erwartete Werte, IDs, Einheiten,
+   Quellenalter und unbekannte Werte gemeinsam prüfen; weiterhin keine Steuerung.
+
+Ältere HA-Versionen sind nicht zugesichert: zuerst Konfiguration und native
+Sections-/Makrounterstützung prüfen. Falls `default_entity_id` dort nicht
+unterstützt wird, die Konfiguration versionsgerecht anpassen und die tatsächlich
+angelegten IDs wie oben zuordnen; keine alten Registry-IDs erraten.
+
+## Anzeige richtig lesen
+
+`CHARGED` bezeichnet Ladeende/nimmt keine Ladung an; es beweist keinen Tesla-SoC
+von 100 %. Der Sessionzähler ist keine bestätigte Periodensumme. Unbekannt ist
+weder null noch „nicht verbunden“. `SESSION_RESTART_UNCERTAIN` bedeutet fehlende
+bestätigte Ladehistorie. Alte Flows ohne `tariff_reason` zeigen „vom Flow noch
+nicht geliefert“; daraus folgt kein Zugangsfehler. Neue Tarifdiagnosen werden
+angezeigt, ohne dafür einen Flowwechsel vorauszusetzen.
+
+Aktuelle Werte benötigen frischen Status (höchstens 30 s, keine Zukunftszeit).
+Telemetrie verlangt zusätzlich Online-Meldung und effektives Quellalter ≤30 s;
+der Preis wird unabhängig davon bis ≤600 s ausgewiesen. Quellalter enthält die
+seit `observed_at` verstrichene Zeit. MQTT-Sensorablauf misst nur Empfangszeit;
+Historien zeichnen empfangene Werte auf. Planmengen/Kosten erscheinen erst bei
+passendem Status, frischen Quellen und nicht abgelaufenem Plan; Teilpläne zeigen
+die Fehlmenge. Getrennte Topics können kurz „Warte auf passende Statusmeldung“
+zeigen. Der Abgleich beweist keine atomare Identität. Aktualisierung meist mit
+dem 10-s-Status; die Oberfläche ist kein präziser Timer oder Steuerungsschutz.
+
+Verläufe beginnen mit der Einrichtung und hängen von bestehenden Recorder-
+Filtern und Aufbewahrung ab. Es gibt keine rückwirkende Auffüllung, vollständige
+zukünftige Preiskurve, PV-/Batterieprognose, Lebensdauerenergie oder behauptete
+Ersparnis. Ein gesperrter leerer Plan belegt keinen fehlenden Ladebedarf.
+
+## Prüfung und Entfernen
+
+Lokal geprüft werden das ausgelieferte YAML und seine echten Markdown-/Makro-
+Vorlagen mit einem begrenzten Python/Jinja-Modell. **Installierte HA-Abnahme,
+Registry-/Recorder-Zusammenführung, MQTT-Laufzeit und native Oberfläche wurden
+nicht geprüft.** Lokal: `python3 -m unittest discover -s home-assistant/tests -v`
+(ab Repositorywurzel; Testpakete siehe `requirements-test.txt`).
+
+Zum Entfernen nur das hinzugefügte Dashboard, die eigene Paketdatei/-Einbindung,
+die eigene Makrodatei und die beiden hinzugefügten Recorder-Ausnahmen entfernen;
+Konfiguration prüfen und beaufsichtigt neu starten. Bestehende Dashboards,
+MQTT-Integration, Recorder-Regeln, Discovery-Entitäten und Node-RED beibehalten.
+
+Offizielle Grundlagen: [Pakete](https://www.home-assistant.io/docs/configuration/packages/),
+[MQTT-Sensoren](https://www.home-assistant.io/integrations/sensor.mqtt/),
+[native Makros und Reload](https://www.home-assistant.io/docs/templating/custom-templates/),
+[Markdown-Abhängigkeiten](https://www.home-assistant.io/dashboards/markdown/),
+[Sections](https://www.home-assistant.io/dashboards/sections/),
+[Istverlauf](https://www.home-assistant.io/dashboards/history-graph/),
+[Recorder-Filter](https://www.home-assistant.io/integrations/recorder/).

@@ -1,0 +1,102 @@
+# Full raw-editor dashboard, native HA 2026.11. No custom cards or controls.
+title: ESS Shadow
+views:
+  - title: ESS Shadow
+    path: ess-shadow
+    type: sections
+    max_columns: 2
+    sections:
+      - type: grid
+        cards:
+          - type: heading
+            heading: Überblick
+            icon: mdi:eye-outline
+          - type: markdown
+            entity_id:
+              - sensor.ess_shadow_status
+              - sensor.ess_shadow_plan
+              - sensor.ess_shadow_process
+            content: |-
+              {% from 'ess_shadow.jinja' import snapshot %}
+              {% set model = snapshot() | from_json %}
+              {{ model.overview }}
+            tap_action:
+              action: none
+            hold_action:
+              action: none
+            double_tap_action:
+              action: none
+      - type: grid
+        cards:
+          - type: heading
+            heading: Ladeplanung
+            icon: mdi:calendar-clock
+          - type: markdown
+            entity_id:
+              - sensor.ess_shadow_status
+              - sensor.ess_shadow_plan
+              - sensor.ess_shadow_process
+            content: |-
+              {% from 'ess_shadow.jinja' import snapshot %}
+              {% set model = snapshot() | from_json %}
+              {{ model.planning }}
+            tap_action:
+              action: none
+            hold_action:
+              action: none
+            double_tap_action:
+              action: none
+      - type: grid
+        cards:
+          - type: heading
+            heading: Verlauf
+            icon: mdi:chart-line
+          - type: heading
+            heading: 24 Stunden empfangene Istwerte · ab Einrichtung, gemäß Recorder
+            heading_style: subtitle
+          - type: history-graph
+            title: Tatsächliche EV-Ladeleistung (kW)
+            hours_to_show: 24
+            entities:
+              - entity: sensor.ess_shadow_ev_power
+                name: EV-Ladeleistung
+          - type: history-graph
+            title: Batteriespeicher und Mindest-SoC (%)
+            hours_to_show: 24
+            entities:
+              - entity: sensor.ess_shadow_battery_soc
+                name: Batteriespeicher
+              - entity: sensor.ess_shadow_min_soc
+                name: Mindest-SoC
+          - type: history-graph
+            title: Beobachteter Strompreis (EUR/kWh)
+            hours_to_show: 24
+            entities:
+              - entity: sensor.ess_shadow_current_price
+                name: Empfangener aktueller Preis
+          - type: history-graph
+            title: Sessionzähler (kWh) · Rücksetzungen möglich
+            hours_to_show: 24
+            entities:
+              - entity: sensor.ess_shadow_session_energy
+                name: Sessionzähler, keine Periodensumme
+      - type: grid
+        cards:
+          - type: heading
+            heading: Diagnose
+            icon: mdi:information-outline
+          - type: markdown
+            entity_id:
+              - sensor.ess_shadow_status
+              - sensor.ess_shadow_plan
+              - sensor.ess_shadow_process
+            content: |-
+              {% from 'ess_shadow.jinja' import snapshot %}
+              {% set model = snapshot() | from_json %}
+              {{ model.diagnostics }}
+            tap_action:
+              action: none
+            hold_action:
+              action: none
+            double_tap_action:
+              action: none

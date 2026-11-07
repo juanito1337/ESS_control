@@ -44,6 +44,8 @@ zuletzt geprüft wurde, lag er bei `a5ad1b9`; damit ist keine Aktualisierung auf
 GitHub behauptet. Lokale Tests sind keine Geräte-, ACL- oder elektrische Abnahme
 und keine Freigabe für unbeaufsichtigtes Laden.
 
+Das native passive [Home-Assistant-Dashboard samt kurzer Einrichtung](home-assistant/README.md) ergänzt Überblick, Ladeplanung, Istverlauf und Diagnose.
+
 ## Eigenständiger Cerbo-GX-Testflow
 
 Für einen beaufsichtigten Test auf dem Cerbo GX mit Venus OS Large gibt es

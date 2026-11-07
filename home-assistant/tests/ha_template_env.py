@@ -10,10 +10,12 @@ Test-local time defaults to Europe/Berlin, as required by this dashboard.
 
 from datetime import datetime, timezone
 import math
+import json
+from pathlib import Path
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
-from jinja2 import StrictUndefined, UndefinedError
+from jinja2 import FileSystemLoader, StrictUndefined, UndefinedError
 from jinja2.sandbox import ImmutableSandboxedEnvironment
 
 
@@ -95,10 +97,16 @@ def render_template(template, *, states=None, attributes=None, now=None,
     clock_value = datetime.now(LOCAL_ZONE) if now is None else now
     if not isinstance(clock_value, datetime) or clock_value.tzinfo is None:
         raise ValueError("now must be an aware datetime")
-    environment = ImmutableSandboxedEnvironment(undefined=StrictUndefined)
+    # Native HA custom templates are loaded from config/custom_templates. This
+    # loader points only to the shipped equivalent, not an alternate test macro.
+    environment = ImmutableSandboxedEnvironment(
+        undefined=StrictUndefined,
+        loader=FileSystemLoader(Path(__file__).resolve().parents[1] / "custom_templates"))
     environment.filters.update({
         "float": _float, "int": _int, "as_datetime": _as_datetime,
         "as_timestamp": _as_timestamp, "as_local": _as_local,
+        # Documented HA JSON text filters; no native-result conversion is modeled.
+        "to_json": json.dumps, "from_json": json.loads,
     })
     environment.globals.update({
         "states": lambda entity_id: state_values.get(entity_id, "unknown"),

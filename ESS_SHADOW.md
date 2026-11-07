@@ -298,6 +298,8 @@ Nachricht ab. Bei einem HA-Neustart auf die nächste periodische Publikation war
 
 ## 7. Home Assistant als reine Anzeige
 
+Aktuelle native Vier-Bereiche-Anzeige: [Dashboard und kurze Einrichtung](home-assistant/README.md).
+
 Die elf vorhandenen Discovery-Entitäten teilen im neuen Build das Softwaregerät
 `Cerbo ESS + EV Shadow` (`ess_control_cerbo_shadow`, Hersteller `ESS_control`,
 Modell `Passive ESS/EV planner`). Unique-IDs und Topics bleiben erhalten;

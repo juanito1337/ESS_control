@@ -1,0 +1,215 @@
+{# Native HA custom template. All current display guards live in snapshot().
+   Suggested registry IDs: map these three plus dashboard/history IDs if renamed.
+   Plan/status agreement reduces cross-topic races; it is not an atomic snapshot.
+   Source ages advance by elapsed observed_at time, independent of MQTT receipt. #}
+{% macro snapshot() -%}
+{% set status_entity = 'sensor.ess_shadow_status' %}
+{% set plan_entity = 'sensor.ess_shadow_plan' %}
+{% set process_entity = 'sensor.ess_shadow_process' %}
+{% set reasons = {
+ 'INPUT_INVALID': 'Eingaben ungültig', 'INPUT_TIME_INVALID': 'Zeitbasis ungültig',
+ 'CONFIG_INVALID': 'Konfiguration ungültig', 'WINDOW_INVALID': 'Planungsfenster ungültig',
+ 'TELEMETRY_INVALID': 'Telemetrie ungültig', 'TELEMETRY_STALE': 'Telemetrie veraltet',
+ 'PRICE_INVALID': 'Preisdaten ungültig', 'PRICE_STALE': 'Preisdaten veraltet',
+ 'SESSION_LEDGER_INVALID': 'Bestätigte Ladehistorie ungültig',
+ 'SESSION_BOUNDARY_PENDING': 'Periodenwechsel noch nicht bestätigt',
+ 'SESSION_BASELINE_AMBIGUOUS': 'Session-Ausgangswert unklar',
+ 'SESSION_WINDOW_AMBIGUOUS': 'Zuordnung zur Ladeperiode unklar',
+ 'SESSION_RESTART_UNCERTAIN': 'bestätigte Ladehistorie fehlt nach Neustart',
+ 'EV_ABSENT': 'Fahrzeug abwesend', 'EV_TARGET_SATISFIED': 'Periodenziel erreicht',
+ 'EV_NOT_ACCEPTING_CHARGE': 'Ladegerät nimmt keine Ladung an',
+ 'EV_BLOCKED_OR_TRANSITIONAL': 'Ladegerät blockiert oder im Übergang',
+ 'INSUFFICIENT_HEADROOM': 'Anschlussreserve reicht nicht',
+ 'CHEAPEST_BELOW_CAP': 'Günstigste Intervalle unter Preisgrenze',
+ 'INSUFFICIENT_CHEAP_ENERGY': 'Günstige Energie reicht nur teilweise',
+ 'NO_CHEAP_SLOTS': 'Keine passenden günstigen Intervalle' } %}
+{% set tariff_reasons = {
+ 'OK': 'Preisdaten vollständig', 'PRICE_INVALID': 'Preisdaten ungültig',
+ 'PRICE_TIME_INVALID': 'Preiszeitbasis ungültig', 'PRICE_STALE': 'Preisdaten veraltet',
+ 'PRICE_MISSING': 'Preisdaten fehlen', 'PRICE_GRAPHQL_ERROR': 'Tarifabfrage meldet Fehler',
+ 'PRICE_HOME_COUNT': 'Tarifzuordnung zum Haushalt unklar',
+ 'PRICE_VALUE_INVALID': 'Preiswert ungültig', 'PRICE_TIMESTAMP_INVALID': 'Preiszeit ungültig',
+ 'PRICE_DUPLICATE_CONFLICT': 'Widersprüchliche Preisduplikate',
+ 'PRICE_CADENCE_INVALID': 'Preisintervall ungültig', 'PRICE_CADENCE_MIXED': 'Gemischte Preisintervalle',
+ 'PRICE_OVERLAP': 'Preisintervalle überlappen', 'PRICE_GAP': 'Lücke in Preisdaten',
+ 'PRICE_NOW_NOT_COVERED': 'Aktueller Zeitpunkt nicht abgedeckt',
+ 'PRICE_HORIZON_INCOMPLETE': 'Preishorizont unvollständig',
+ 'PRICE_HTTP_UNAUTHORIZED': 'Zugang abgelehnt', 'PRICE_HTTP_ERROR': 'Tarif-HTTP-Fehler',
+ 'PRICE_JSON_INVALID': 'Tarifantwort ungültig', 'PRICE_TRANSPORT_ERROR': 'Tariftransport gestört' } %}
+{% set statuses = {'PLAN_VALID': 'Plan gültig', 'PLAN_PARTIAL': 'Teilplan',
+ 'PLAN_INFEASIBLE': 'Plan nicht ausführbar', 'PLAN_INVALID': 'Plan ungültig'} %}
+{% set ev_states = {'DISCONNECTED': 'nicht verbunden', 'EV_ABSENT': 'Fahrzeug abwesend',
+ 'CONNECTED': 'verbunden', 'CHARGING': 'lädt',
+ 'CHARGED': 'Ladeende / nimmt keine Ladung an; kein Nachweis für Tesla-SoC 100 %',
+ 'WAITING_FOR_START': 'wartet auf Start', 'WAITING_FOR_SUN': 'wartet auf Sonne',
+ 'CHARGING_LIMIT': 'Ladelimit', 'BLOCKED_OR_TRANSITIONAL': 'blockiert oder im Übergang'} %}
+{% set modes = {'MANUAL': 'manuell', 'AUTO': 'automatisch', 'SCHEDULE': 'Zeitplan'} %}
+{% set s = namespace(data={}) %}
+{% for key in ['schema_version', 'observed_at', 'plan_status', 'reason', 'tariff_reason',
+ 'telemetry_availability', 'telemetry_age_s', 'price_age_s', 'ev_connected', 'ev_state',
+ 'ev_mode', 'ev_power_kw', 'ev_session_energy_kwh', 'battery_soc', 'min_soc',
+ 'current_price_eur_per_kwh'] %}
+{% set v = state_attr(status_entity, key) %}
+{% set s.data = dict(s.data, **{key: v if key not in ['plan_status', 'reason', 'tariff_reason', 'ev_state', 'ev_mode'] or v is string else none}) %}
+{% endfor %}
+{% set p = namespace(data={}) %}
+{% for key in ['schema_version', 'status', 'reason', 'created_at', 'valid_until',
+ 'plan_id', 'window_id', 'deadline', 'target_kwh', 'delivered_kwh', 'remaining_kwh',
+ 'planned_kwh', 'missing_kwh', 'total_cost_eur', 'cycles'] %}
+{% set v = state_attr(plan_entity, key) %}
+{% set p.data = dict(p.data, **{key: v if key not in ['status', 'reason'] or v is string else none}) %}
+{% endfor %}
+{% set s = s.data %}{% set p = p.data %}
+{% set clock = as_timestamp(now()) %}
+{% set observed = as_datetime(s.observed_at, none) if s.observed_at is string else none %}
+{% set created = as_datetime(p.created_at, none) if p.created_at is string else none %}
+{% set until = as_datetime(p.valid_until, none) if p.valid_until is string else none %}
+{% set elapsed = clock - as_timestamp(observed) if observed is not none and observed.tzinfo is not none else none %}
+{% set plan_age = clock - as_timestamp(created) if created is not none and created.tzinfo is not none else none %}
+{% set status_ok = s.schema_version == 1 and s.schema_version is not boolean
+ and states(status_entity) == s.observed_at and elapsed is not none and 0 <= elapsed <= 30 %}
+{% set telemetry_age = s.telemetry_age_s + elapsed if status_ok
+ and s.telemetry_age_s is number and s.telemetry_age_s is not boolean
+ and is_number(s.telemetry_age_s) and s.telemetry_age_s >= 0 else none %}
+{% set price_age = s.price_age_s + elapsed if status_ok
+ and s.price_age_s is number and s.price_age_s is not boolean
+ and is_number(s.price_age_s) and s.price_age_s >= 0 else none %}
+{% set telemetry_ok = status_ok and s.telemetry_availability == 'online'
+ and telemetry_age is not none and telemetry_age <= 30 %}
+{% set price_ok = status_ok and price_age is not none and price_age <= 600
+ and s.current_price_eur_per_kwh is number and s.current_price_eur_per_kwh is not boolean
+ and is_number(s.current_price_eur_per_kwh) %}
+{% set plan_ok = p.schema_version == 1 and p.schema_version is not boolean
+ and p.status in statuses and states(plan_entity) == p.status
+ and plan_age is not none and 0 <= plan_age <= 180
+ and until is not none and until.tzinfo is not none and as_timestamp(until) > clock %}
+{% set aligned = status_ok and plan_ok and s.plan_status == p.status and s.reason == p.reason
+ and as_timestamp(observed) >= as_timestamp(created) %}
+{% set usable = aligned and telemetry_ok and price_ok and p.status in ['PLAN_VALID', 'PLAN_PARTIAL'] %}
+{# Validate the entire published plan before displaying any quantities/cost/rows. #}
+{% set check = namespace(ok=true, rows=[], finished=0) %}
+{% if usable %}
+{% if (p.status == 'PLAN_VALID' and p.reason not in ['CHEAPEST_BELOW_CAP', 'EV_ABSENT', 'EV_TARGET_SATISFIED'])
+ or (p.status == 'PLAN_PARTIAL' and p.reason != 'INSUFFICIENT_CHEAP_ENERGY') %}{% set check.ok = false %}{% endif %}
+{% for key in ['target_kwh', 'delivered_kwh', 'remaining_kwh', 'planned_kwh', 'missing_kwh', 'total_cost_eur'] %}
+{% set v = p[key] %}
+{# EV_ABSENT legitimately has no period energy quantities. #}
+{% if not (p.reason == 'EV_ABSENT' and v is none) and
+ (v is not number or v is boolean or not is_number(v) or (key != 'total_cost_eur' and v < 0)) %}
+{% set check.ok = false %}{% endif %}
+{% endfor %}
+{% if p.status == 'PLAN_PARTIAL' and (p.missing_kwh is not number or p.missing_kwh is boolean or p.missing_kwh <= 0) %}{% set check.ok = false %}{% endif %}
+{% if p.cycles is not sequence or p.cycles is string or p.cycles is mapping %}
+{% set check.ok = false %}
+{% else %}
+{% for c in p.cycles %}
+{% if c is not mapping %}{% set check.ok = false %}
+{% else %}
+{% set start = as_datetime(c.get('start'), none) if c.get('start') is string else none %}
+{% set end = as_datetime(c.get('end'), none) if c.get('end') is string else none %}
+{% set row = namespace(ok=true) %}
+{% if start is none or end is none or start.tzinfo is none or end.tzinfo is none %}{% set row.ok = false %}
+{% elif as_timestamp(end) <= as_timestamp(start) %}{% set row.ok = false %}{% endif %}
+{% for key in ['price_eur_per_kwh', 'current_a', 'power_kw', 'energy_kwh', 'cost_eur'] %}
+{% set v = c.get(key) %}
+{% if v is not number or v is boolean or not is_number(v) or (key not in ['price_eur_per_kwh', 'cost_eur'] and v < 0) %}{% set row.ok = false %}{% endif %}
+{% endfor %}
+{% if not row.ok %}{% set check.ok = false %}
+{% elif as_timestamp(end) <= clock %}{% set check.finished = check.finished + 1 %}
+{% else %}
+{% set check.rows = check.rows + [{'start': as_local(start).strftime('%d.%m.%Y %H:%M %z'),
+ 'end': as_local(end).strftime('%d.%m.%Y %H:%M %z'), 'running': as_timestamp(start) < clock,
+ 'price': '%.6f' | format(c.price_eur_per_kwh), 'amps': '%.1f' | format(c.current_a),
+ 'power': '%.3f' | format(c.power_kw), 'energy': '%.3f' | format(c.energy_kwh),
+ 'cost': '%.3f' | format(c.cost_eur)}] %}
+{% endif %}
+{% endif %}
+{% endfor %}
+{% if p.cycles | length == 0 and p.reason not in ['EV_ABSENT', 'EV_TARGET_SATISFIED'] %}{% set check.ok = false %}{% endif %}
+{% if p.cycles | length > 0 and p.reason in ['EV_ABSENT', 'EV_TARGET_SATISFIED'] %}{% set check.ok = false %}{% endif %}
+{% endif %}
+{% endif %}
+{% set ready = usable and check.ok %}
+{% set overview %}
+**Shadow: passiv · Steuerung extern durch bestehende Regler oder niemanden.**
+
+Verbindung: {% if telemetry_ok and s.ev_connected is boolean %}{{ 'verbunden' if s.ev_connected else 'nicht verbunden' }}{% else %}unbekannt{% endif %}
+
+Ladegerät: {% if telemetry_ok %}{{ ev_states.get(s.ev_state, 'unbekannt') }}{% if s.ev_state in ev_states %} (`{{ s.ev_state }}`){% endif %}{% else %}unbekannt{% endif %}
+
+Lademodus: {{ modes.get(s.ev_mode, 'unbekannt') if telemetry_ok else 'unbekannt' }}
+{% for key, label, unit, high in [('ev_power_kw', 'EV-Ladeleistung', 'kW', none), ('ev_session_energy_kwh', 'Sessionzähler', 'kWh', none), ('battery_soc', 'Batteriespeicher-SoC', '%', 100), ('min_soc', 'Mindest-SoC', '%', 100)] %}
+{% set v = s[key] %}
+{{ label }}: {% if telemetry_ok and v is number and v is not boolean and is_number(v) and v >= 0 and (high is none or v <= high) %}{{ '%.3f' | format(v) }} {{ unit }}{% else %}unbekannt{% endif %}
+
+{% endfor %}
+Aktueller Strompreis: {{ ('%.6f' | format(s.current_price_eur_per_kwh)) ~ ' EUR/kWh' if price_ok else 'unbekannt' }}
+
+Der Sessionzähler ist keine bestätigte Periodensumme. Batteriespeicher-SoC ist kein Fahrzeug-SoC.
+{% endset %}
+{% set planning %}
+**Vorgeschlagene Intervalle, keine ausgeführte Ladung.**
+
+{% if status_ok %}Aktueller Status: **{{ statuses.get(s.plan_status, 'unbekannt') }}** — {{ reasons.get(s.reason, 'Unbekannter Grund') }} (`{{ s.reason | e }}`).
+{% endif %}
+{% if not status_ok %}
+Status unbekannt oder veraltet; keine aktuelle Planung nachweisbar.
+{% elif not plan_ok %}
+Plan unbekannt, abgelaufen oder ungültig; daraus folgt kein fehlender Ladebedarf.
+{% elif not aligned %}
+Warte auf passende Statusmeldung. Getrennte Topics sind kein atomarer Datensatz.
+{% else %}
+**{{ statuses.get(p.status, 'unbekannt') }}** — {{ reasons.get(p.reason, 'Unbekannter Grund') }} (`{{ p.reason | e }}`).
+{% if not telemetry_ok or not price_ok %}
+Quellen nicht aktuell: Telemetrie oder aktueller Preis unbekannt/veraltet. Keine aktuellen Planmengen.
+{% elif p.status not in ['PLAN_VALID', 'PLAN_PARTIAL'] %}
+Plan gesperrt; Mengen und Kosten nicht als gültig ausgewiesen. Ein leerer gesperrter Plan belegt keinen fehlenden Bedarf.
+{% elif not check.ok %}
+Planinhalt unvollständig oder widersprüchlich. Leerer Plan ohne passende Begründung oder ungültige Mengen/Intervalle; keine Planmengen ausgewiesen.
+{% endif %}
+{% endif %}
+{% if ready %}
+{% set deadline = as_datetime(p.deadline, none) if p.deadline is string else none %}
+Nächste Frist: {{ as_local(deadline).strftime('%d.%m.%Y %H:%M %z') if deadline is not none and deadline.tzinfo is not none else 'unbekannt' }}
+
+{% for key, label in [('target_kwh', 'Periodenziel'), ('delivered_kwh', 'Bestätigte Periodenenergie'), ('remaining_kwh', 'Restbedarf'), ('planned_kwh', 'Geplante Energie'), ('missing_kwh', 'Fehlmenge')] %}
+{{ label }}: {{ ('%.3f' | format(p[key])) ~ ' kWh' if p[key] is number else 'unbekannt' }}
+
+{% endfor %}
+Geschätzte Plankosten: {{ ('%.3f' | format(p.total_cost_eur)) ~ ' EUR' if p.total_cost_eur is number else 'unbekannt' }}
+
+{% if p.status == 'PLAN_PARTIAL' %}**Teilplan: Die ausgewiesene Fehlmenge bleibt ungedeckt.**{% endif %}
+{% if p.cycles | length == 0 %}Keine Intervalle: {{ reasons.get(p.reason) }}.{% endif %}
+{% if check.finished %}{{ check.finished }} Intervalle bereits beendet; hier nicht als Zukunft angezeigt. Gesamte Planmengen oben stammen vom Erstellungszeitpunkt, nicht aus einer Ausführungsbilanz.{% endif %}
+{% if check.rows | length %}
+| Start (Berlin) | Ende (Berlin) | EUR/kWh | A | kW | kWh | EUR |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+{% for row in check.rows %}| {{ row.start }}{{ ' (läuft zeitlich)' if row.running else '' }} | {{ row.end }} | {{ row.price }} | {{ row.amps }} | {{ row.power }} | {{ row.energy }} | {{ row.cost }} |
+{% endfor %}
+{% elif p.cycles | length %}Keine zukünftigen Intervalle im noch zeitlich gültigen Plan.{% endif %}
+{% endif %}
+{% endset %}
+{% set diagnostics %}
+Letztes Prozesssignal: `{{ states(process_entity) | e }}` (retained; kein Heartbeat und kein Broker-/Telemetrienachweis).
+
+Status: {{ 'frisch' if status_ok else 'unbekannt / veraltet / ungültig' }}; Alter seit observed_at: {{ ('%.1f' | format(elapsed)) ~ ' s' if elapsed is not none else 'unbekannt' }}.
+
+Telemetrie: {{ 'frisch' if telemetry_ok else 'unbekannt / veraltet / offline' }}; effektives Quellalter: {{ ('%.1f' | format(telemetry_age)) ~ ' s' if telemetry_age is not none else 'unbekannt' }}.
+
+Aktueller Preis: {{ 'frisch' if price_ok else 'unbekannt / veraltet / ungültig' }}; effektives Quellalter: {{ ('%.1f' | format(price_age)) ~ ' s' if price_age is not none else 'unbekannt' }} (Grenze 600 s).
+
+Tarifdiagnose{% if not status_ok %} (letzte Attribute, nicht aktuell){% endif %}: {% if s.tariff_reason is none %}vom Flow noch nicht geliefert{% else %}{{ tariff_reasons.get(s.tariff_reason, 'Unbekannter Tarifgrund') }} (`{{ s.tariff_reason | e }}`){% endif %}.
+
+Plan: {{ 'zeitlich gültig' if plan_ok else 'unbekannt / abgelaufen / ungültig' }}; Statusabgleich: {{ 'passend, keine atomare Identitätsgarantie' if aligned else 'Warte auf passende Statusmeldung' }}; Anzeige: {{ 'freigegeben' if ready else 'gesperrt' }}.
+
+Letzte Diagnoseattribute (auch bei veralteten Daten, keine aktuellen Planmengen):
+
+- Statusgrund: {{ reasons.get(s.reason, 'unbekannt') }} (`{{ s.reason | e }}`); Planstatus `{{ s.plan_status | e }}`.
+- Plangrund: {{ reasons.get(p.reason, 'unbekannt') }} (`{{ p.reason | e }}`); Planstatus `{{ p.status | e }}`.
+- Plan-ID: `{{ p.plan_id | e }}`; Fenster: `{{ p.window_id | e }}`.
+- Erstellt: `{{ p.created_at | e }}`; gültig bis: `{{ p.valid_until | e }}`; Erstellungsalter: {{ ('%.1f' | format(plan_age)) ~ ' s' if plan_age is not none else 'unbekannt' }}.
+
+Altersangaben enthalten die seit observed_at verstrichene Zeit. Die Statusmeldung aktualisiert normalerweise alle 10 s; die Oberfläche ist kein präziser Timer oder Steuerungsschutz.
+{% endset %}
+{{ {'overview': overview | trim, 'planning': planning | trim, 'diagnostics': diagnostics | trim} | to_json }}
+{%- endmacro %}
