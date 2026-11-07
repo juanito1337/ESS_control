@@ -145,6 +145,9 @@ Write serialization must survive config-only redeploys: keep one bounded shared
 write fence in flow context outside rt (not cleared by initialize) for ordinary
 and recovery writes. Preserve the whole outstanding recovery reducer owner there
 too, so old callbacks can settle issued state without activating a new runtime.
+Flow context remains data-only; never store callable dispatcher closures there.
+Embedding the same pure reducer source in router/driver/planner is allowed;
+it remains one authoritative implementation, not13 input-handler copies.
 Acquire before emitting a write; no second writer may run
 until its exact correlated raw readback. Errors keep an unknown-outcome fence
 closed rather than silently allowing retries. An old-generation exact callback
