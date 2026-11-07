@@ -107,6 +107,15 @@ Registry-/Recorder-Zusammenführung, MQTT-Laufzeit und native Oberfläche wurden
 nicht geprüft.** Lokal: `python3 -m unittest discover -s home-assistant/tests -v`
 (ab Repositorywurzel; Testpakete siehe `requirements-test.txt`).
 
+Prüfstand vom **07.11.2026**, integrierter Stand `8b59055`: **28 Python-Prüfungen**
+für das Dashboard/Paket und **705 bestehende Node-Prüfungen** bestanden; beide
+abschließenden Läufe mit Exit 0. Die unabhängige Gesamtbranch-Prüfung meldete
+keine kritischen, wichtigen oder kleinen Befunde. Alle drei Flow-Dateien,
+Builder und Steuerungsmodule sind gegenüber dem Stand vor dem Dashboard byte-
+bzw. inhaltsgleich geblieben. Diese Nachweise ersetzen die oben offene
+installierte HA-Abnahme nicht. Die Python-Testpakete werden nur zur lokalen
+Entwicklungsprüfung benötigt, nicht zur Einrichtung in Home Assistant.
+
 Zum Entfernen nur das hinzugefügte Dashboard, die eigene Paketdatei/-Einbindung,
 die eigene Makrodatei und die beiden hinzugefügten Recorder-Ausnahmen entfernen;
 Konfiguration prüfen und beaufsichtigt neu starten. Bestehende Dashboards,
