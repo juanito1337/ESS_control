@@ -129,10 +129,54 @@ test('a gap or horizon ending before departure is invalid', () => {
   assert.equal(normalizeTariff(shortPayload, input).code, 'PRICE_HORIZON_INCOMPLETE');
 });
 
+// Catch discarding validated current readings solely because Monday is not covered.
+test('Saturday current readings survive a validated horizon shorter than Monday departure', () => {
+  const nowMs = Date.parse('2026-11-07T13:04:38.259Z');
+  const result = normalizeTariff(payload(prices('2026-11-06T23:00:00Z', 24),
+    prices('2026-11-07T23:00:00Z', 24)), {
+    nowMs, fetchedAtMs: nowMs - 1000, maxPriceAgeSeconds: 600,
+    deadlineMs: Date.parse('2026-11-09T06:00:00Z'),
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.currentOk, true);
+  assert.equal(result.code, 'PRICE_HORIZON_INCOMPLETE');
+  assert.equal(result.currentPrice, 0.2);
+  assert.equal(result.ageMs, 1000);
+  assert.equal(result.fetchedAtMs, nowMs - 1000);
+  assert.equal(result.coverageEndMs, Date.parse('2026-11-08T23:00:00Z'));
+  assert.equal(result.intervals.length, 48);
+});
+
+test('invalid tariffs suppress current readings while valid zero and negative prices remain visible', () => {
+  const cases = [
+    [null, {}, 'PRICE_MISSING'],
+    [{ ...payload(normalPrices), errors: [{ message: 'secret' }] }, {}, 'PRICE_GRAPHQL_ERROR'],
+    [{ data: { viewer: { homes: [] } } }, {}, 'PRICE_HOME_COUNT'],
+    [payload([{ ...normalPrices[0], total: NaN }, normalPrices[1]]), {}, 'PRICE_VALUE_INVALID'],
+    [payload([normalPrices[0], normalPrices[1], normalPrices[3]]), {}, 'PRICE_GAP'],
+    [payload([normalPrices[0], { startsAt: '2026-11-02T00:15:00Z', total: 0.2 },
+      { startsAt: '2026-11-02T01:15:00Z', total: 0.2 }]), {}, 'PRICE_CADENCE_MIXED'],
+    [payload(normalPrices), { fetchedAtMs: NOW + 1 }, 'PRICE_TIME_INVALID'],
+    [payload(normalPrices), { fetchedAtMs: NOW - 600_001 }, 'PRICE_STALE'],
+  ];
+  for (const [data, changed, code] of cases) {
+    const result = normalizeTariff(data, { ...input, ...changed });
+    assert.equal(result.code, code);
+    assert.equal(result.currentOk, false, code);
+    assert.equal(result.currentPrice, null, code);
+    assert.deepEqual(result.intervals, [], code);
+  }
+  for (const total of [0, -0.05]) {
+    const result = normalizeTariff(payload(normalPrices.map(slot => ({ ...slot, total }))), input);
+    assert.equal(result.currentOk, true);
+    assert.equal(result.currentPrice, total);
+  }
+});
+
 test('normalized snapshot preserves negative prices and infers the final end exactly at departure', () => {
   const entries = normalPrices.slice(0, 3).map((slot, index) => ({ ...slot, total: index === 0 ? -0.05 : 0.2 }));
   assert.deepEqual(normalizeTariff(payload(entries.slice(0, 2), entries.slice(2)), input), {
-    ok: true, code: 'OK', intervalMinutes: 60,
+    ok: true, currentOk: true, code: 'OK', intervalMinutes: 60,
     intervals: [
       { startMs: Date.parse('2026-11-02T00:00:00Z'), endMs: Date.parse('2026-11-02T01:00:00Z'), totalEurPerKwh: -0.05 },
       { startMs: Date.parse('2026-11-02T01:00:00Z'), endMs: Date.parse('2026-11-02T02:00:00Z'), totalEurPerKwh: 0.2 },

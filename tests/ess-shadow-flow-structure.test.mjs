@@ -323,6 +323,99 @@ test('late HTTP responses with wrong request or generation cannot refresh tariff
   assert.equal(h.run('shadow-tibber-response', { ...request, statusCode: 500, payload: 'secret' }), null);
 });
 
+test('Saturday price is published with age and tariff reason while restart uncertainty blocks the plan', () => {
+  const h = configured();
+  const now = Date.parse('2026-11-07T13:04:38.259Z');
+  h.time(now);
+  boot(h, JSON.stringify(record({ connected: false, lastSessionStartMs: null,
+    disconnectedAtMs: NOW - 300_000 })));
+  samples(h, 4.54, now, 0);
+  const request = h.run('shadow-tibber-request');
+  const body = priceBody();
+  const info = body.data.viewer.homes[0].currentSubscription.priceInfo;
+  info.today = Array.from({ length: 24 }, (_, i) => ({ total: 0.2,
+    startsAt: new Date(Date.parse('2026-11-06T23:00:00Z') + i * 3_600_000).toISOString() }));
+  info.tomorrow = Array.from({ length: 24 }, (_, i) => ({ total: 0.21,
+    startsAt: new Date(Date.parse('2026-11-07T23:00:00Z') + i * 3_600_000).toISOString() }));
+  const event = h.run('shadow-tibber-response', { ...request, statusCode: 200, payload: body });
+  h.time(now + 1000);
+  const output = payloads(publish(h, h.run('shadow-planner', event)));
+  const status = output.find(m => m.topic.endsWith('/status')).payload;
+  const plan = output.find(m => m.topic.endsWith('/plan')).payload;
+  assert.equal(status.reason, 'SESSION_RESTART_UNCERTAIN');
+  assert.equal(status.tariff_reason, 'PRICE_HORIZON_INCOMPLETE');
+  assert.equal(status.current_price_eur_per_kwh, 0.2);
+  assert.equal(status.price_age_s, 1);
+  assert.equal(plan.status, 'PLAN_INVALID');
+  assert.deepEqual(plan.cycles, []);
+  assert.equal(h.runtime.tariff.ok, false);
+  h.time(now + 10_000);
+  h.run('shadow-planner', { event: { type: 'TICK' } });
+  assert.equal(h.runtime.view.tariff.ok, false);
+  assert.equal(h.runtime.view.tariff.currentOk, true);
+  assert.equal(h.runtime.view.tariff.code, 'PRICE_HORIZON_INCOMPLETE');
+});
+
+test('price ticks advance intervals, expire freshness and detect uncovered now without reviving incomplete plans', () => {
+  const h = ready();
+  const boundary = NOW + 3_600_000;
+  h.time(boundary - 1000);
+  const request = h.run('shadow-tibber-request');
+  const body = priceBody();
+  body.data.viewer.homes[0].currentSubscription.priceInfo.today[1].total = 0;
+  h.run('shadow-tibber-response', { ...request, statusCode: 200, payload: body });
+  h.run('shadow-planner', { event: { type: 'TICK' } });
+  assert.equal(h.runtime.view.tariff.currentPrice, 0.2);
+  h.time(boundary);
+  h.run('shadow-planner', { event: { type: 'TICK' } });
+  assert.equal(h.runtime.view.tariff.currentPrice, 0);
+  assert.equal(h.runtime.view.tariff.currentOk, true);
+  assert.equal(h.runtime.view.tariff.ageMs, 1000);
+  h.time(boundary + 599_001);
+  h.run('shadow-planner', { event: { type: 'TICK' } });
+  assert.equal(h.runtime.view.tariff.currentOk, false);
+  assert.equal(h.runtime.view.tariff.code, 'PRICE_STALE');
+  h.time(NOW + 9 * 3_600_000);
+  h.run('shadow-planner', { event: { type: 'TICK' } });
+  assert.equal(h.runtime.view.tariff.currentOk, false);
+  assert.equal(h.runtime.view.tariff.currentPrice, null);
+  // Fresh data with no current interval must fail independently of its fetch age.
+  h.time(NOW + 8 * 3_600_000 + 3599_000);
+  prices(h);
+  h.time(NOW + 9 * 3_600_000);
+  h.run('shadow-planner', { event: { type: 'TICK' } });
+  assert.equal(h.runtime.view.tariff.code, 'PRICE_NOW_NOT_COVERED');
+});
+
+for (const [name, envelope, code] of [
+  ['unauthorized', { statusCode: 401, payload: 'secret' }, 'PRICE_HTTP_UNAUTHORIZED'],
+  ['forbidden', { statusCode: 403, payload: 'secret' }, 'PRICE_HTTP_UNAUTHORIZED'],
+  ['HTTP error', { statusCode: 503, payload: 'secret' }, 'PRICE_HTTP_ERROR'],
+  ['bad JSON', { statusCode: 200, payload: '{secret' }, 'PRICE_JSON_INVALID'],
+  ['response transport', { statusCode: 200, error: { message: 'secret' }, payload: priceBody() }, 'PRICE_TRANSPORT_ERROR'],
+  ['transport', { error: { source: { id: 'shadow-tibber-http' }, message: 'secret' } }, 'PRICE_TRANSPORT_ERROR'],
+]) test(`${name} erases old price data and retains only its fixed reason`, () => {
+  const h = ready();
+  const request = h.run('shadow-tibber-request');
+  const id = name === 'transport' ? 'shadow-io-error' : 'shadow-tibber-response';
+  const before = plain(h.runtime.tariff);
+  for (const change of [{ requestId: 'old' }, { generation: request.generation - 1 }]) {
+    assert.equal(h.run(id, { ...request, ...change, ...envelope }), null);
+    assert.deepEqual(plain(h.runtime.tariff), before);
+  }
+  const event = h.run(id, { ...request, ...envelope });
+  assert.equal(h.runtime.tariff?.code, code);
+  assert.equal(h.runtime.tariff?.currentOk, false);
+  assert.equal(h.runtime.tariff?.currentPrice, null);
+  assert.deepEqual(plain(h.runtime.tariff?.intervals), []);
+  h.run('shadow-planner', event);
+  assert.equal(h.runtime.view.tariff.code, code);
+  assert.equal(JSON.stringify(h.runtime.tariff).includes('secret'), false);
+  const failed = plain(h.runtime.tariff);
+  assert.equal(h.run('shadow-tibber-response', { ...request, statusCode: 200, payload: priceBody() }), null);
+  assert.deepEqual(plain(h.runtime.tariff), failed);
+});
+
 test('configuration generations reject stale boot, write and HTTP callbacks', () => {
   const h = configured();
   const oldReads = h.run('shadow-ledger-start')[0];

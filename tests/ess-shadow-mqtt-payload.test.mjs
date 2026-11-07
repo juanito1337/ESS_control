@@ -31,12 +31,32 @@ const telemetry = {
     setCurrentA: 10, maxCurrentA: 16, currentA: 10.123456, powerKw: 6.9123456,
     phasePowerKw: [2.3, 2.3, 2.3], sessionEnergyKwh: 8.274876544, sessionTimeSeconds: 600 },
 };
-const tariff = { ok: true, code: 'OK', intervalMinutes: 15, intervals: [
+const tariff = { ok: true, currentOk: true, code: 'OK', intervalMinutes: 15, intervals: [
   { startMs: NOW, endMs: NOW + 900_000, totalEurPerKwh: 0.123456789 }],
   currentPrice: 0.123456789, fetchedAtMs: NOW - 2500, ageMs: 2500,
   coverageEndMs: NOW + 900_000 };
 const input = { nowMs: NOW, plan, telemetry, tariff };
 const forbidden = ['Bearer ', 'token-value', 'home-id', 'com.victronenergy', 'serial-number'];
+
+// Catch coupling useful price diagnostics to session/planning eligibility or leaking errors.
+test('current tariff diagnostics remain visible under restart uncertainty with sanitized reasons', () => {
+  const status = buildStatusPayload({ ...input,
+    plan: { ...plan, status: 'PLAN_INVALID', reason: 'SESSION_RESTART_UNCERTAIN', cycles: [] },
+    tariff: { ...tariff, ok: false, currentOk: true, code: 'PRICE_HORIZON_INCOMPLETE' } });
+  assert.equal(status.reason, 'SESSION_RESTART_UNCERTAIN');
+  assert.equal(status.plan_status, 'PLAN_INVALID');
+  assert.equal(status.availability, 'offline');
+  assert.equal(status.current_price_eur_per_kwh, 0.123457);
+  assert.equal(status.price_age_s, 2.5);
+  assert.equal(status.tariff_reason, 'PRICE_HORIZON_INCOMPLETE');
+  for (const code of ['token-value', 'toString', 'constructor', {}, null]) {
+    const hostile = buildStatusPayload({ ...input,
+      tariff: { ...tariff, ok: false, currentOk: false, code, error: 'token-value' } });
+    assert.equal(hostile.tariff_reason, 'PRICE_INVALID');
+    assert.equal(hostile.current_price_eur_per_kwh, null);
+    assert.equal(JSON.stringify(hostile).includes('token-value'), false);
+  }
+});
 
 // Each assertion protects a wire contract: leaked fields/values, unsafe topics,
 // missing expiry, lost cycles, precision mutation, or invalid data shown as valid.
@@ -72,6 +92,15 @@ test('discovery exposes display entities and no command surface', () => {
   assert.throws(() => buildDiscoveryMessages('token-value/command'), /prefix/i);
 });
 
+test('all existing discovery entities belong to one named software device', () => {
+  const messages = buildDiscoveryMessages();
+  assert.equal(messages.length, 11);
+  for (const message of messages) assert.deepEqual(message.payload.device, {
+    identifiers: ['ess_control_cerbo_shadow'], name: 'Cerbo ESS + EV Shadow',
+    manufacturer: 'ESS_control', model: 'Passive ESS/EV planner',
+  });
+});
+
 test('unknown EV state uses documented combined availability rather than mapping null to OFF', () => {
   const config = buildDiscoveryMessages()[0].payload;
   assert.equal(config.availability_topic, undefined);
@@ -105,7 +134,7 @@ test('status and plan recursively exclude secrets and service identifiers', () =
   const json = JSON.stringify([buildStatusPayload(hostileInput), buildPlanPayload(hostilePlan)]);
   for (const word of forbidden) assert.equal(json.includes(word), false, word);
   assert.deepEqual(Object.keys(buildStatusPayload(input)).sort(), [
-    'schema_version', 'observed_at', 'availability', 'telemetry_availability', 'control_owner', 'plan_status', 'reason',
+    'schema_version', 'observed_at', 'availability', 'telemetry_availability', 'control_owner', 'plan_status', 'reason', 'tariff_reason',
     'ev_connected', 'ev_state', 'ev_mode', 'ev_power_kw', 'ev_current_a', 'ev_session_energy_kwh',
     'battery_soc', 'min_soc', 'current_price_eur_per_kwh', 'next_start', 'next_end',
     'target_kwh', 'missing_kwh', 'telemetry_age_s', 'price_age_s',
@@ -132,7 +161,7 @@ test('status projects typed telemetry with ISO times and independently derived a
   assert.deepEqual(buildStatusPayload({ ...input,
     telemetry: { ...telemetry, maxAgeMs: 999999 }, tariff: { ...tariff, ageMs: 999999 } }), {
     schema_version: 1, observed_at: '2026-11-01T12:00:00.000Z', availability: 'online', telemetry_availability: 'online',
-    control_owner: 'EXTERNAL_OR_NONE', plan_status: 'PLAN_VALID', reason: 'CHEAPEST_BELOW_CAP',
+    control_owner: 'EXTERNAL_OR_NONE', plan_status: 'PLAN_VALID', reason: 'CHEAPEST_BELOW_CAP', tariff_reason: 'OK',
     ev_connected: true, ev_state: 'CHARGING', ev_mode: 'MANUAL', ev_power_kw: 6.912,
     ev_current_a: 10.123, ev_session_energy_kwh: 8.275, battery_soc: 74.123, min_soc: 20,
     current_price_eur_per_kwh: 0.123457, next_start: '2026-11-01T12:00:00.000Z',
@@ -161,7 +190,7 @@ test('missing or invalid snapshots cannot expose stale or malformed display numb
       'ev_session_energy_kwh', 'battery_soc', 'min_soc', 'telemetry_age_s']) assert.equal(status[key], null, key);
     assert.equal(status.availability, 'offline');
   }
-  for (const invalid of [null, { ...tariff, ok: false }, { ...tariff, fetchedAtMs: NOW + 1 },
+  for (const invalid of [null, { ...tariff, ok: false, currentOk: false }, { ...tariff, fetchedAtMs: NOW + 1 },
     { ...tariff, currentPrice: NaN }]) {
     const status = buildStatusPayload({ ...input, tariff: invalid });
     assert.equal(status.current_price_eur_per_kwh, null);

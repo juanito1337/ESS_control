@@ -22,13 +22,13 @@ function parseStart(value) {
   return timestamp(instant) ? instant : null;
 }
 
-/** Normalize only public prices; failures carry fixed codes, never upstream data. */
+/** Normalize public prices; currentOk is independent of full-horizon planning ok. */
 export function normalizeTariff(payload, input = {}) {
   const { nowMs, deadlineMs, fetchedAtMs, maxPriceAgeSeconds } = input ?? {};
   const validTimes = timestamp(nowMs) && timestamp(deadlineMs) && timestamp(fetchedAtMs);
   const ageMs = validTimes ? nowMs - fetchedAtMs : null;
   const result = {
-    ok: false, code: 'PRICE_TIME_INVALID', intervalMinutes: null, intervals: [],
+    ok: false, currentOk: false, code: 'PRICE_TIME_INVALID', intervalMinutes: null, intervals: [],
     currentPrice: null, fetchedAtMs: timestamp(fetchedAtMs) ? fetchedAtMs : null,
     ageMs, coverageEndMs: null,
   };
@@ -75,9 +75,10 @@ export function normalizeTariff(payload, input = {}) {
   const current = intervals.find(slot => slot.startMs <= nowMs && nowMs < slot.endMs);
   if (!current) return fail('PRICE_NOW_NOT_COVERED');
   const coverageEndMs = intervals.at(-1).endMs;
-  if (coverageEndMs < deadlineMs) return fail('PRICE_HORIZON_INCOMPLETE');
+  const ok = coverageEndMs >= deadlineMs;
   return {
-    ok: true, code: 'OK', intervalMinutes: cadence / MINUTE_MS, intervals,
+    ok, currentOk: true, code: ok ? 'OK' : 'PRICE_HORIZON_INCOMPLETE',
+    intervalMinutes: cadence / MINUTE_MS, intervals,
     currentPrice: current.totalEurPerKwh, fetchedAtMs, ageMs, coverageEndMs,
   };
 }

@@ -9,6 +9,12 @@ const REASONS = ['INPUT_INVALID', 'INPUT_TIME_INVALID', 'CONFIG_INVALID', 'WINDO
   'INSUFFICIENT_HEADROOM', 'CHEAPEST_BELOW_CAP', 'INSUFFICIENT_CHEAP_ENERGY', 'NO_CHEAP_SLOTS'];
 const EVENT_CODES = ['STARTUP', 'PLAN_CHANGED', 'PLAN_INVALID', 'TELEMETRY_INVALID',
   'TELEMETRY_STALE', 'PRICE_INVALID', 'PRICE_STALE', 'SESSION_LEDGER_INVALID'];
+const TARIFF_REASONS = ['OK', 'PRICE_INVALID', 'PRICE_TIME_INVALID', 'PRICE_STALE',
+  'PRICE_MISSING', 'PRICE_GRAPHQL_ERROR', 'PRICE_HOME_COUNT', 'PRICE_VALUE_INVALID',
+  'PRICE_TIMESTAMP_INVALID', 'PRICE_DUPLICATE_CONFLICT', 'PRICE_CADENCE_INVALID',
+  'PRICE_CADENCE_MIXED', 'PRICE_OVERLAP', 'PRICE_GAP', 'PRICE_NOW_NOT_COVERED',
+  'PRICE_HORIZON_INCOMPLETE', 'PRICE_HTTP_UNAUTHORIZED', 'PRICE_HTTP_ERROR',
+  'PRICE_JSON_INVALID', 'PRICE_TRANSPORT_ERROR'];
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const finite = value => typeof value === 'number' && Number.isFinite(value);
 const nonnegative = value => finite(value) && value >= 0;
@@ -34,7 +40,7 @@ function validTelemetry(snapshot, nowMs) {
 }
 
 function validTariff(snapshot, nowMs) {
-  return object(snapshot) && snapshot.ok === true && time(snapshot.fetchedAtMs) &&
+  return object(snapshot) && snapshot.currentOk === true && time(snapshot.fetchedAtMs) &&
     snapshot.fetchedAtMs <= nowMs && finite(snapshot.currentPrice);
 }
 
@@ -49,10 +55,11 @@ export function buildStatusPayload(input = {}) {
   const status = member(safePlan.status, PLAN_STATUSES, 'PLAN_INVALID');
   return {
     schema_version: 1, observed_at: iso(nowMs),
-    availability: telemetryOk && tariffOk && status !== 'PLAN_INVALID' ? 'online' : 'offline',
+    availability: telemetryOk && tariffOk && tariff.ok === true && status !== 'PLAN_INVALID' ? 'online' : 'offline',
     telemetry_availability: telemetryOk ? 'online' : 'offline',
     control_owner: 'EXTERNAL_OR_NONE', plan_status: status,
     reason: member(safePlan.reason, REASONS, 'INPUT_INVALID'),
+    tariff_reason: member(object(tariff) ? tariff.code : null, TARIFF_REASONS, 'PRICE_INVALID'),
     ev_connected: connected,
     ev_state: telemetryOk ? (connected ? telemetry.evcs.state : 'EV_ABSENT') : 'INVALID',
     ev_mode: ev ? member(ev.mode, ['MANUAL', 'AUTO', 'SCHEDULE']) : null,
@@ -141,6 +148,8 @@ export function buildDiscoveryMessages(prefix = PREFIX) {
     const id = `ess_control_cerbo_${name}`;
     const payload = {
       name, unique_id: id, state_topic: `${PREFIX}/${futureCycles ? 'plan' : 'status'}`,
+      device: { identifiers: ['ess_control_cerbo_shadow'], name: 'Cerbo ESS + EV Shadow',
+        manufacturer: 'ESS_control', model: 'Passive ESS/EV planner' },
       value_template: binary ? "{{ 'ON' if value_json.ev_connected == true else 'OFF' if value_json.ev_connected == false else 'None' }}" : `{{ value_json.${field} }}`,
       availability_topic: `${PREFIX}/availability`, payload_available: 'online', payload_not_available: 'offline',
       expire_after: futureCycles ? 180 : 30,

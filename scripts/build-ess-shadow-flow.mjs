@@ -139,14 +139,18 @@ if (!pending || pending.generation !== rt.generation || msg.generation !== rt.ge
     msg.requestId !== pending.id) return null;
 rt.httpPending = null;
 let payload;
-if (msg.statusCode === 200 && !msg.error) {
-  try { payload = typeof msg.payload === 'string' ? JSON.parse(msg.payload) : msg.payload; } catch {}
+let failure = msg.error ? 'PRICE_TRANSPORT_ERROR' :
+  [401, 403].includes(msg.statusCode) ? 'PRICE_HTTP_UNAUTHORIZED' :
+  msg.statusCode !== 200 ? 'PRICE_HTTP_ERROR' : null;
+if (!failure) {
+  try { payload = typeof msg.payload === 'string' ? JSON.parse(msg.payload) : msg.payload; }
+  catch { failure = 'PRICE_JSON_INVALID'; }
 }
 const nowMs = Date.now();
 const window = timeGrid.nextMobilityWindow(nowMs);
 const result = tariff.normalizeTariff(payload, { nowMs, deadlineMs: window.deadlineMs,
   fetchedAtMs: pending.startedAtMs, maxPriceAgeSeconds: rt.config.config.maxPriceAgeSeconds });
-rt.tariff = result.ok ? result : null;
+rt.tariff = failure ? { ...result, code: failure } : result;
 flow.set('essShadow', rt);
 return { event: { type: result.ok ? 'PRICE_UPDATED' : 'PRICE_INVALID' } };
 `;
@@ -196,9 +200,19 @@ let displayPrices = prices;
 if (prices) {
   const current = prices.intervals.find(slot => slot.startMs <= nowMs && nowMs < slot.endMs);
   prices = { ...prices, currentPrice: current?.totalEurPerKwh ?? null };
-  displayPrices = { ...prices,
-    ok: prices.ok && !!current && prices.coverageEndMs >= window.deadlineMs &&
-      nowMs >= prices.fetchedAtMs && nowMs - prices.fetchedAtMs <= rt.config.config.maxPriceAgeSeconds * 1000 };
+  const ageMs = prices.fetchedAtMs === null ? null : nowMs - prices.fetchedAtMs;
+  let code = prices.code;
+  if (prices.currentOk) {
+    // A tick may expire eligibility, never promote an initially short response.
+    code = ageMs < 0 ? 'PRICE_TIME_INVALID' :
+      ageMs > rt.config.config.maxPriceAgeSeconds * 1000 ? 'PRICE_STALE' :
+      !current ? 'PRICE_NOW_NOT_COVERED' :
+      !prices.ok || prices.coverageEndMs < window.deadlineMs ? 'PRICE_HORIZON_INCOMPLETE' : 'OK';
+  }
+  const currentOk = prices.currentOk && ['OK', 'PRICE_HORIZON_INCOMPLETE'].includes(code);
+  displayPrices = { ...prices, ageMs, code, currentOk,
+    currentPrice: currentOk ? prices.currentPrice : null,
+    ok: prices.ok && code === 'OK' };
 }
 const plan = planner.buildShadowPlan({ nowMs, config: rt.config.config, window,
   telemetry: snapshot, tariff: prices, session: rt.ledger.ready && !rt.io && !rt.sessionPending ? rt.ledger.record : null });
@@ -325,7 +339,10 @@ if (source === 'shadow-tibber-http') {
   const pending = rt.httpPending;
   if (!msg.error || !pending || pending.generation !== rt.generation ||
       msg.generation !== rt.generation || msg.requestId !== pending.id) return null;
-  rt.httpPending = null; rt.tariff = null;
+  rt.httpPending = null;
+  rt.tariff = { ok: false, currentOk: false, code: 'PRICE_TRANSPORT_ERROR',
+    intervalMinutes: null, intervals: [], currentPrice: null,
+    fetchedAtMs: pending.startedAtMs, ageMs: Date.now() - pending.startedAtMs, coverageEndMs: null };
   flow.set('essShadow', rt);
   return { event: { type: 'PRICE_INVALID' } };
 }
