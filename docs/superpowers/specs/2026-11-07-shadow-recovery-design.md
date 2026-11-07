@@ -143,7 +143,9 @@ After any later restart, existing restart uncertainty remains intact.
 
 Write serialization must survive config-only redeploys: keep one bounded shared
 write fence in flow context outside rt (not cleared by initialize) for ordinary
-and recovery writes. Acquire before emitting a write; no second writer may run
+and recovery writes. Preserve the whole outstanding recovery reducer owner there
+too, so old callbacks can settle issued state without activating a new runtime.
+Acquire before emitting a write; no second writer may run
 until its exact correlated raw readback. Errors keep an unknown-outcome fence
 closed rather than silently allowing retries. An old-generation exact callback
 may settle its own fence but cannot activate or initialize the new runtime;
