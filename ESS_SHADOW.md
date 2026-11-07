@@ -15,11 +15,12 @@ diese Beobachtung geändert. [flows-cerbo-test.json](flows-cerbo-test.json) ist 
 separater Test und wird hier weder importiert noch als Ersatz verwendet. Auch
 `flows.json` wird für diesen Ablauf nicht importiert oder zusätzlich aktiviert.
 
-Das Release ist durch Softwaretests geprüft. Ein Import oder eine drei- bis
-siebentägige Beobachtung auf einem echten Cerbo ist damit noch nicht nachgewiesen.
-Die Abnahme am Ende ist vom Betreiber auszufüllen. Der aktuelle deployte
-Gerätestand wurde nicht geprüft. Für morgen ist
-[TEST_RUN_2026-11-04.md](TEST_RUN_2026-11-04.md) der gemeinsame Einstieg.
+Der Betreiber hat am 07.11.2026 am alten deployten Stand `cb88e4d` passive
+MQTT-/HA-Verbindung und frische Telemetrie beobachtet. Der hier beschriebene
+neue Build ist nur lokal geprüft, nicht installiert oder am Gerät abgenommen.
+Die aktuelle Übergabe mit Nachweisen und offenen Prüfungen ist
+[TEST_RUN_2026-11-07.md](TEST_RUN_2026-11-07.md). Die drei- bis siebentägige
+Abnahme am Ende bleibt vom Betreiber auszufüllen.
 
 ## 1. Zugang, Geheimnisse und Anlagenbasis vorbereiten
 
@@ -28,11 +29,12 @@ Gerätestand wurde nicht geprüft. Für morgen ist
    prüfen; die Planung verwendet `Europe/Berlin` einschließlich Sommerzeit.
    Ausgehendes HTTPS zu Tibber und eine Verbindung zum lokalen MQTT-Broker müssen
    möglich sein. Keine Live-Verbindung wird durch den lokalen Release-Build geöffnet.
-2. **Vor Deployment den bisher verwendeten Tibber-Token widerrufen und rotieren.**
-   Einen neuen persönlichen Token privat erzeugen und im Passwortspeicher ablegen.
-   Eventuelle weitere legitime Verbraucher lokal auf den neuen Token umstellen.
-   Den alten Token nicht erneut verwenden. Keine Tokenwerte in Tickets, Git,
-   Screenshots, Function-Nodes, Debug oder MQTT kopieren.
+2. Den bereits neu erzeugten Tibber-Token privat im Passwortspeicher und lokalen
+   HTTP-Credential belassen. Ein Upgrade verlangt keine erneute Rotation eines
+   bereits privaten neuen Tokens. Bei tatsächlicher Offenlegung ist dessen
+   Widerruf/Rotation separat erforderlich; legitime Verbraucher dann koordiniert
+   umstellen. Keine Tokenwerte in Tickets, Git, Screenshots, Function-Nodes,
+   Debug oder MQTT kopieren.
 3. Den Node-RED-Adminzugang vor Deployment absichern: ausschließlich über das
    vertrauenswürdige LAN oder VPN erreichbar, keine öffentliche Portfreigabe;
    authentifizierter Editor/Adminzugang mit eigenem starken Passwort und HTTPS.
@@ -62,6 +64,8 @@ Gerätestand wurde nicht geprüft. Für morgen ist
    können Geheimnisse enthalten und gehören nicht ins Repository.
 3. Bereits vorhandene `ess-shadow-session-a.json` und
    `ess-shadow-session-b.json` in diesem Verzeichnis gemeinsam sichern und erhalten.
+   Vor einem Abgleich außerdem alle vorhandenen `ess-shadow-session-recovery-*.json`
+   privat sichern; genauer Ablauf und unabhängiges Backup in [SHADOW_RECOVERY.md](SHADOW_RECOVERY.md).
    Der Flow liest beim Start beide Slots, schreibt Änderungen in den inaktiven
    Slot und akzeptiert sie erst nach geschlossenem Schreiben und bytegenauem
    Rücklesen. Nicht löschen oder editieren, um `SESSION_LEDGER_INVALID` zu umgehen.
@@ -164,7 +168,7 @@ Nachricht ab. Bei einem HA-Neustart auf die nächste periodische Publikation war
    für `flows.json` und
    `86285b6c833414a7a4d951db6fc7e8d4b81988b78724543b71ea47549d2c6515`
    für `flows-cerbo-test.json` und
-   `7a05fedfbd2fea9bca11944c3849cad6a7827ec0699fa648bdc5dd2a86c453c7`
+   `ad369a4e03a9f4ef291d15736cd9f984007a419a27be82a8ff7f82a106beb2f1`
    für `flows-ess-shadow.json`. Der Build erzeugt beide separaten Artefakte; zum
    Cerbo übertragen wird hier ausschließlich `flows-ess-shadow.json`.
 2. Den abgesicherten lokalen Node-RED-Editor anmelden. **Import → select a file**
@@ -177,6 +181,10 @@ Nachricht ab. Bei einem HA-Neustart auf die nächste periodische Publikation war
    blind durch Zweitimport ersetzen. Wenn die Zuordnung und der Erhalt in der
    tatsächlichen Oberfläche nicht sicher nachweisbar sind, stoppen und den Upgrade
    mit dem Betreiber koordinieren. Noch nicht deployen.
+   Beim Upgrade die bestehenden lokalen Services, Credentials, Anlagenwerte und
+   deaktivierten Tabs anhand des privaten Backups erhalten und einzeln zuordnen.
+   Die neuen rollenbezogenen Status-/Catch-Adapter vertragen importbedingt neu
+   vergebene Node-IDs; das ersetzt keine Prüfung des installierten Graphen.
 3. Alle folgenden Eingangs-Nodes einzeln öffnen und im Service-Auswahlfeld den
    realen lokalen Dienst wählen. Leer bedeutet absichtlich unkonfiguriert. Alle
    elf EVCS-Eingänge müssen dieselbe beabsichtigte Ladestation beobachten; keinen
@@ -224,6 +232,8 @@ Nachricht ab. Bei einem HA-Neustart auf die nächste periodische Publikation war
    `min(16 A, EVCS-Maximalstrom, Anlagenlimit)` und höchstens 11 kW.
    Ein unbekannter Wert bleibt ungültig, statt durch einen Beispielwert ersetzt
    zu werden. Keine Reserven reduzieren, um einen gewünschten Plan zu erzwingen.
+   Auch eine geprüfte Reserve von `0` ist nur eine statische Planannahme, keine
+   dynamische Lastregelung oder Freigabe der realen Anschlussleistung.
 2. Den HTTP-Request-Node `Tibber HTTPS: configure local HTTP credential` öffnen.
    URL `https://api.tibber.com/v1-beta/gql`, Methode POST und Bearer-Authentifizierung
    beibehalten. Den **neuen Token nur in das lokale Bearer-Credential-Feld** dieses
@@ -245,7 +255,7 @@ Nachricht ab. Bei einem HA-Neustart auf die nächste periodische Publikation war
 
 ## 6. Deployen und Zustände prüfen
 
-1. Mit der Deployment-Auswahl für geänderte Flows nur den neuen Shadow-Tab
+1. Mit der Deployment-Auswahl für geänderte Flows nur den beabsichtigten Shadow-Tab
    deployen; unbeabsichtigt geänderte bestehende Flows vorher verwerfen. Kein
    ARM, kein Hardwaretest und keine Änderung an ESS/EVCS gehören zu diesem Ablauf.
 2. Nach etwa 0,5 Sekunden beginnt der Boot mit beiden Session-Slots. Vor Abschluss
@@ -263,6 +273,17 @@ Nachricht ab. Bei einem HA-Neustart auf die nächste periodische Publikation war
    Preise, Datenlücken, falsche Home-Anzahl und veraltete Werte sind erwartbare
    Gründe für `PLAN_INVALID`; keine Slots extrapolieren oder Schutzgrenzen lockern.
 
+   `tariff_reason` diagnostiziert den Tarif unabhängig vom sessiondominierten
+   `reason`. `PRICE_HORIZON_INCOMPLETE` erlaubt bei sonst gültiger, frischer
+   Antwort die Anzeige des aktuellen Preises, aber keinen nutzbaren Plan.
+   Samstag-/Sonntagspreise können Montag 07:00 Berlin noch nicht abdecken.
+   `PRICE_HTTP_UNAUTHORIZED` (401/403), `PRICE_HTTP_ERROR`, `PRICE_JSON_INVALID`
+   und `PRICE_TRANSPORT_ERROR` sind feste Diagnosecodes; keine Rohantwort teilen.
+   `status.availability: offline` ist die bisherige Plan-/Dateneignung, kein
+   Beweis eines getrennten Brokers. `telemetry_availability` beschreibt frische
+   Messwerte; das separate Topic `ess_control/cerbo/availability` beschreibt
+   Prozess-/MQTT-Verfügbarkeit. Diese drei Signale getrennt prüfen.
+
    | Zustand | Bedeutung und Beobachtung |
    | --- | --- |
    | `PLAN_VALID` | Vollständiger gültiger Plan für die verbleibende Zielenergie; `EV_ABSENT` hat keine Zyklen, `EV_TARGET_SATISFIED` benötigt keine weitere Energie. Das bedeutet keine Ausführungsfreigabe. |
@@ -276,6 +297,11 @@ Nachricht ab. Bei einem HA-Neustart auf die nächste periodische Publikation war
    Der Plan wird aus aktuellen Eingaben fortlaufend neu berechnet.
 
 ## 7. Home Assistant als reine Anzeige
+
+Die elf vorhandenen Discovery-Entitäten teilen im neuen Build das Softwaregerät
+`Cerbo ESS + EV Shadow` (`ess_control_cerbo_shadow`, Hersteller `ESS_control`,
+Modell `Passive ESS/EV planner`). Unique-IDs und Topics bleiben erhalten;
+die tatsächliche Gruppierung in der installierten HA-Oberfläche ist noch zu prüfen.
 
 1. Die MQTT-Integration mit dem getrennten Subscribe-Konto und dem bestehenden
    Discovery-Präfix `homeassistant` verbinden. Elf Anzeige-Entitäten müssen
@@ -374,8 +400,10 @@ Beide Fehler erhalten die bestätigte Bilanz statt Energie zu erraten.
 aus einem bereits getrennten oder verbundenen Null/Nullanker-Datensatz kann die
 Historie eines unbestätigten Endzählers fehlen. Review, Redeploy, Warten, frische
 Messwerte und Periodenwechsel heben diese Sperre absichtlich nicht auf. Es gibt
-kein implementiertes Abgleich-/Resetwerkzeug. Dateien erhalten, bei passiver
-Diagnose bleiben und die Bilanz mit dem Betreiber klären; keine Löschung oder
+im neuen lokalen Build einen ausdrücklich beaufsichtigten, standardmäßig gesperrten
+Abgleich nach [SHADOW_RECOVERY.md](SHADOW_RECOVERY.md). Er setzt eine unabhängig
+belegte vollständige Periodensumme voraus; diese ist heute unbekannt. Dateien
+erhalten, bis dahin bei passiver Diagnose bleiben; keine Löschung oder
 Pfadänderung zum Erzwingen von `PLAN_VALID`. Eine im laufenden Prozess beobachtete
 Trennung und Fortsetzung einer bekannten gespeicherten Identität bleiben möglich.
 
@@ -420,10 +448,14 @@ Vor der Unterschrift beide Erhaltungsnachweise abschließen:
 
 1. Nach der Beobachtung im Node-RED-Menü erneut **Export → all flows** wählen und
    den vollständigen Export privat mit Datum speichern. Mit dem ursprünglichen
-   All-Flow-Backup aus Abschnitt 2 vergleichen: alle vorbestehenden Tabs mit ihren
-   Nodes, Verbindungen, Konfigurationen und Aktivierungszuständen müssen unverändert
-   sein. Nur der neu hinzugefügte Shadow-Tab samt seinen eigenen neuen Nodes und
-   Broker-Konfigurations-Node darf hinzukommen. Die Zuordnung über Node-IDs prüfen,
+   All-Flow-Backup aus Abschnitt 2 vergleichen: alle nicht zur vereinbarten
+   Shadow-Aktualisierung gehörenden Tabs mit ihren Nodes, Verbindungen,
+   Konfigurationen und Aktivierungszuständen müssen unverändert sein.
+   Bei Erstimport darf nur der neue Shadow-Tab samt eigenen Nodes und
+   Broker-Konfigurations-Node hinzukommen; bei einem Upgrade dürfen nur die zuvor
+   zugeordneten Shadow-Nodes wie vereinbart aktualisiert sein. Lokale Services,
+   Credentials, Anlagenwerte und deaktivierte Zustände müssen erhalten bleiben.
+   Die Zuordnung über Node-IDs und bei Importänderungen über den geprüften Graphen prüfen,
    damit eine bloß andere Exportreihenfolge nicht als Inhaltsänderung zählt.
    Backup-/Exportnamen und Vergleichsergebnis im Protokoll festhalten. Jede
    Änderung an vorbestehenden Flows vor der Abnahme klären; beide Exporte bleiben
@@ -456,6 +488,6 @@ Vor der Unterschrift beide Erhaltungsnachweise abschließen:
 | Neuer Tibber-Token nur im lokalen HTTP-Credential, MQTT-Credentials nur lokal; keine Geheimnisse, Home-/Service-IDs oder Rohfehler in Debug/MQTT. Adminzugang authentifiziert und nicht öffentlich. | __________ |
 | Null Hardware-Writer, null Victron-Ausgänge, null MQTT-Eingänge/Command-Topics im Shadow-Tab; Cerbo publish-only und HA/Monitoring subscribe-only. | __________ |
 | ESS-/EVCS-Einstellungen vor/nach Beobachtung unverändert durch den Shadow-Tab; vorhandene externe Regler und deren normales Verhalten dokumentiert. | __________ |
-| Vollständiger Flow-Export nach Beobachtung mit ursprünglichem All-Flow-Backup verglichen: alle vorbestehenden Tabs/Nodes/Verbindungen/Konfigurationen unverändert; nur neuer Shadow-Tab samt eigenen neuen Nodes hinzugefügt. | Vorab-Backup: __________; Abschlussexport: __________; Vergleich/Befund: __________ |
+| Vollständiger Flow-Export mit All-Flow-Backup verglichen: nur vereinbarte Shadow-Ergänzung/-Aktualisierung, alle anderen Tabs/Nodes/Verbindungen/Konfigurationen unverändert; private Konfiguration und deaktivierte Zustände erhalten. | Vorab-Backup: __________; Abschlussexport: __________; Vergleich/Befund: __________ |
 | `sha256sum flows.json flows-cerbo-test.json` nach Beobachtung wiederholt: beide Hashes entsprechen exakt den oben gepinnten Werten und der Vorabprüfung. | Prüfdatum: __________; gespeicherte Ausgabe: __________; Vergleich/Befund: __________ |
 | Drei bis sieben Tage Beobachtung, natürliche Replug-/Restart-Ereignisse soweit aufgetreten dokumentiert; Bilanz erhalten, offene Fehler geklärt. | __________ |

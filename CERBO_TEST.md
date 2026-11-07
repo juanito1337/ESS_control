@@ -7,10 +7,11 @@ Prüfung am eigenen Cerbo nicht. Den Test nur vor Ort beziehungsweise mit
 zuverlässigem Zugriff auf die Cerbo-Oberfläche und unter ständiger Beobachtung
 durchführen.
 
-Für morgen zuerst [TEST_RUN_2026-11-04.md](TEST_RUN_2026-11-04.md) und den
+Zuerst die aktuelle [Übergabe vom 07.11.2026](TEST_RUN_2026-11-07.md) und den
 passiven Shadow-Test verwenden. Der hier beschriebene Schreibtest ist eine
-separate, anschließend bewusst zu entscheidende Stufe. Der aktuelle deployte
-Gerätestand wurde nicht geprüft.
+separate, anschließend bewusst zu entscheidende Stufe. Die vom Betreiber am
+07.11.2026 beobachtete passive Verbindung des alten Shadow-Stands ist keine
+Hardwareabnahme dieses Testflows oder Installation des neuen lokalen Builds.
 
 ## Voraussetzungen
 
@@ -270,4 +271,4 @@ sha256sum flows.json flows-cerbo-test.json flows-ess-shadow.json
 
 Der Build erzeugt die Importdatei erneut. Der ursprüngliche
 [`flows.json`](flows.json) bleibt unverändert.
-Die aktuellen SHA-256-Werte stehen in [TEST_RUN_2026-11-04.md](TEST_RUN_2026-11-04.md).
+Die aktuellen SHA-256-Werte stehen in [TEST_RUN_2026-11-07.md](TEST_RUN_2026-11-07.md).

@@ -15,7 +15,9 @@ Der Original-Flow wurde übernommen; das VRM-Token-Feld wurde geleert und JSON n
 
 Ziel ist ausschließlich günstiges Netzladen mit Tibber. Die normale
 ESS-Eigenverbrauchsregelung soll weiterlaufen. Eine frühere Installation lief auf
-einem separaten Rechner; der aktuell deployte Gerätestand wurde nicht geprüft.
+einem separaten Rechner. Der Betreiber hat am 07.11.2026 am alten deployten
+Shadow-Stand `cb88e4d` MQTT-/HA-Verbindung und Telemetrie beobachtet. Der neue
+lokale Build ist noch nicht installiert oder am Gerät abgenommen.
 
 Der ursprüngliche `flows.json` ist noch nicht angepasst: Er enthält Entladelogik
 und lokale Victron-Nodes. Die externe Anbindung, benötigte Nodes, Anlagenparameter
@@ -24,13 +26,18 @@ und Stunden-/Viertelstundenpreise müssen vor dem Einsatz geprüft und angepasst
 JSON-Struktur und eindeutige Node-IDs wurden geprüft. Kein Anlagentest durchgeführt.
 Zugangsdaten niemals in Git speichern; vor Konfiguration und Prüfung nicht aktiv einsetzen.
 
-Für den **04.11.2026 zuerst passiv** vorgehen: Die vollständige Übergabe mit
+Weiter **zuerst passiv** vorgehen: Die aktuelle Übergabe vom 07.11.2026 mit
 Importpfad, Backups, Prüfnachweisen und Stop-Regeln steht in
-[TEST_RUN_2026-11-04.md](TEST_RUN_2026-11-04.md). Dafür ausschließlich
+[TEST_RUN_2026-11-07.md](TEST_RUN_2026-11-07.md). Dafür ausschließlich
 [flows-ess-shadow.json](flows-ess-shadow.json) im Editor importieren, gemäß
 [ESS_SHADOW.md](ESS_SHADOW.md). Niemals die Runtime-Datei `flows.json` ersetzen
 oder den Original-Flow zusätzlich aktivieren. Bereits konfigurierte und
 deaktivierte Tabs erhalten; keine zweite aktive Instanz anlegen.
+
+Der manuelle, standardmäßig deaktivierte Bilanzabgleich ist separat in
+[SHADOW_RECOVERY.md](SHADOW_RECOVERY.md) beschrieben. Die vollständige aktuelle
+Periodenenergie bleibt unbekannt; die beobachteten 4,54 kWh sind ein Sessionzähler,
+keine Periodensumme oder Freigabe. Keine Recovery mit geschätzter Historie.
 
 Dieser Stand ist lokal geprüft und nicht gepusht. Als der Remote-Feature-Stand
 zuletzt geprüft wurde, lag er bei `a5ad1b9`; damit ist keine Aktualisierung auf
