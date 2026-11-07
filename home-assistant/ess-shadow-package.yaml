@@ -1,0 +1,156 @@
+# Native, read-only display package for the existing HA MQTT integration.
+# Install as a Home Assistant package; it contains no broker/account settings.
+# default_entity_id is an initial suggestion: existing/colliding/user-renamed
+# registry IDs must be checked and mapped in the dashboard after installation.
+# expire_after measures message receipt, not exact source-observation freshness.
+# Strict current-display age checks belong to the dashboard Markdown templates.
+mqtt:
+  sensor:
+    - name: ESS Shadow Status
+      unique_id: ess_shadow_status
+      default_entity_id: sensor.ess_shadow_status
+      state_topic: ess_control/cerbo/status
+      value_template: >-
+        {% set p = value_json if value_json is defined and value_json is mapping else {} %}
+        {% set observed = p.get('observed_at') %}
+        {% set parsed = as_datetime(observed, none) if observed is string else none %}
+        {{ observed if p.get('schema_version') == 1 and p.get('schema_version') is not boolean
+           and parsed is not none and parsed.tzinfo is not none else 'unknown' }}
+      json_attributes_topic: ess_control/cerbo/status
+      json_attributes_template: >-
+        {{ (value_json if value_json is defined and value_json is mapping else {}) | tojson }}
+      availability_topic: ess_control/cerbo/availability
+      expire_after: 30
+
+    - name: ESS Shadow Plan
+      unique_id: ess_shadow_plan
+      default_entity_id: sensor.ess_shadow_plan
+      state_topic: ess_control/cerbo/plan
+      value_template: >-
+        {% set p = value_json if value_json is defined and value_json is mapping else {} %}
+        {{ p.get('status') if p.get('schema_version') == 1 and p.get('schema_version') is not boolean
+           and p.get('status') in ['PLAN_VALID', 'PLAN_PARTIAL', 'PLAN_INFEASIBLE', 'PLAN_INVALID'] else 'unknown' }}
+      json_attributes_topic: ess_control/cerbo/plan
+      json_attributes_template: >-
+        {{ (value_json if value_json is defined and value_json is mapping else {}) | tojson }}
+      availability_topic: ess_control/cerbo/availability
+      expire_after: 180
+
+    # Raw retained process event. This topic is NOT a heartbeat or broker check.
+    - name: ESS Shadow Letztes Prozesssignal
+      unique_id: ess_shadow_process
+      default_entity_id: sensor.ess_shadow_process
+      state_topic: ess_control/cerbo/availability
+      icon: mdi:information-outline
+
+    - name: ESS Shadow EV Ladeleistung
+      unique_id: ess_shadow_ev_power
+      default_entity_id: sensor.ess_shadow_ev_power
+      state_topic: ess_control/cerbo/status
+      value_template: >-
+        {% set p = value_json if value_json is defined and value_json is mapping else {} %}
+        {% set n = p.get('ev_power_kw') %}
+        {{ n if p.get('schema_version') == 1 and p.get('schema_version') is not boolean
+           and n is number and n is not boolean and is_number(n) and n >= 0 else none }}
+      unit_of_measurement: kW
+      device_class: power
+      state_class: measurement
+      availability_mode: all
+      availability:
+        - topic: ess_control/cerbo/availability
+        - topic: ess_control/cerbo/status
+          value_template: >-
+            {% set p = value_json if value_json is defined and value_json is mapping else {} %}
+            {{ 'online' if p.get('schema_version') == 1 and p.get('schema_version') is not boolean
+               and p.get('telemetry_availability') == 'online' else 'offline' }}
+      expire_after: 30
+
+    # Resetting charger session meter; no lifetime/total_increasing statistics.
+    - name: ESS Shadow EV Sitzungsenergie
+      unique_id: ess_shadow_session_energy
+      default_entity_id: sensor.ess_shadow_session_energy
+      state_topic: ess_control/cerbo/status
+      value_template: >-
+        {% set p = value_json if value_json is defined and value_json is mapping else {} %}
+        {% set n = p.get('ev_session_energy_kwh') %}
+        {{ n if p.get('schema_version') == 1 and p.get('schema_version') is not boolean
+           and n is number and n is not boolean and is_number(n) and n >= 0 else none }}
+      unit_of_measurement: kWh
+      device_class: energy
+      availability_mode: all
+      availability:
+        - topic: ess_control/cerbo/availability
+        - topic: ess_control/cerbo/status
+          value_template: >-
+            {% set p = value_json if value_json is defined and value_json is mapping else {} %}
+            {{ 'online' if p.get('schema_version') == 1 and p.get('schema_version') is not boolean
+               and p.get('telemetry_availability') == 'online' else 'offline' }}
+      expire_after: 30
+
+    - name: ESS Shadow Batteriespeicher SoC
+      unique_id: ess_shadow_battery_soc
+      default_entity_id: sensor.ess_shadow_battery_soc
+      state_topic: ess_control/cerbo/status
+      value_template: >-
+        {% set p = value_json if value_json is defined and value_json is mapping else {} %}
+        {% set n = p.get('battery_soc') %}
+        {{ n if p.get('schema_version') == 1 and p.get('schema_version') is not boolean
+           and n is number and n is not boolean and is_number(n) and 0 <= n <= 100 else none }}
+      unit_of_measurement: '%'
+      device_class: battery
+      state_class: measurement
+      availability_mode: all
+      availability:
+        - topic: ess_control/cerbo/availability
+        - topic: ess_control/cerbo/status
+          value_template: >-
+            {% set p = value_json if value_json is defined and value_json is mapping else {} %}
+            {{ 'online' if p.get('schema_version') == 1 and p.get('schema_version') is not boolean
+               and p.get('telemetry_availability') == 'online' else 'offline' }}
+      expire_after: 30
+
+    - name: ESS Shadow Mindest SoC
+      unique_id: ess_shadow_min_soc
+      default_entity_id: sensor.ess_shadow_min_soc
+      state_topic: ess_control/cerbo/status
+      value_template: >-
+        {% set p = value_json if value_json is defined and value_json is mapping else {} %}
+        {% set n = p.get('min_soc') %}
+        {{ n if p.get('schema_version') == 1 and p.get('schema_version') is not boolean
+           and n is number and n is not boolean and is_number(n) and 0 <= n <= 100 else none }}
+      unit_of_measurement: '%'
+      state_class: measurement
+      icon: mdi:battery-lock
+      availability_mode: all
+      availability:
+        - topic: ess_control/cerbo/availability
+        - topic: ess_control/cerbo/status
+          value_template: >-
+            {% set p = value_json if value_json is defined and value_json is mapping else {} %}
+            {{ 'online' if p.get('schema_version') == 1 and p.get('schema_version') is not boolean
+               and p.get('telemetry_availability') == 'online' else 'offline' }}
+      expire_after: 30
+
+    # Tariff data is independent of telemetry and overall planning availability.
+    - name: ESS Shadow Aktueller Strompreis
+      unique_id: ess_shadow_current_price
+      default_entity_id: sensor.ess_shadow_current_price
+      state_topic: ess_control/cerbo/status
+      value_template: >-
+        {% set p = value_json if value_json is defined and value_json is mapping else {} %}
+        {% set n = p.get('current_price_eur_per_kwh') %}
+        {{ n if p.get('schema_version') == 1 and p.get('schema_version') is not boolean
+           and n is number and n is not boolean and is_number(n) else none }}
+      unit_of_measurement: EUR/kWh
+      state_class: measurement
+      icon: mdi:currency-eur
+      availability_topic: ess_control/cerbo/availability
+      expire_after: 30
+
+# Merge only these exclusions with any existing recorder configuration. Numeric
+# sensors keep normal history; the two changing JSON bridges are diagnostics.
+recorder:
+  exclude:
+    entities:
+      - sensor.ess_shadow_status
+      - sensor.ess_shadow_plan
