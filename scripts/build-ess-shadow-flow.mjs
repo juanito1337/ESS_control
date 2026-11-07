@@ -2,6 +2,9 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runtimePublishPolicy } from '../src/ess-shadow/mqtt-payload.mjs';
 import { buildScopedStatusAdapter } from './ess-shadow-status-adapters.mjs';
+import { writeFenceHelpers } from './ess-shadow-write-fence-adapter.mjs';
+import { recoveryConfigInitialize, recoveryConfigAdapter, recoveryHelpers,
+  recoveryResultAdapter, recoveryCatchAdapter } from './ess-shadow-recovery-adapter.mjs';
 
 const root = new URL('../', import.meta.url);
 const tab = 'ess-shadow-tab';
@@ -24,6 +27,9 @@ const dependencies = {
   'time-grid': 'const { PRODUCT_RULES } = config;',
   tariff: '', 'session-ledger': '',
   'session-observer': 'const { advanceSessionRecord, createSessionRecord } = sessionLedger;', 'mqtt-payload': '',
+  'session-recovery': 'const { validateShadowConfig } = config;\nconst { normalizeTelemetry } = telemetry;\n' +
+    'const { nextMobilityWindow } = timeGrid;\nconst { encodeSessionRecord, decodeSessionSlot, selectLatestSessionSlot, nextSessionSlot } = sessionLedger;\n' +
+    'const { createSessionObserver } = sessionObserver;',
   planner: 'const { PRODUCT_RULES, validateShadowConfig } = config;\n' +
     'const { nextMobilityWindow } = timeGrid;\nconst { encodeSessionRecord } = sessionLedger;',
 };
@@ -54,7 +60,7 @@ let rt = flow.get('essShadow');
 if (!rt) {
   rt = { generation: flow.get('essShadowGeneration') || 0, serial: 0,
     started: false, booted: false, announced: false, bootReads: {}, samples: {},
-    sampleSerial: 0, observer: null, sessionPending: true, sessionReason: null,
+    sampleSerial: 0, inputFaultSerial: 0, observer: null, sessionPending: true, sessionReason: null,
     ledger: { ready: false, record: null, slot: null }, io: null, httpPending: null,
     tariff: null, view: null, lastPlanId: null,
     brokerConnected: flow.get('essShadowBrokerConnected') ?? null,
@@ -78,19 +84,28 @@ const routerAdapter = `
 const rt = flow.get('essShadow');
 const event = msg.event;
 if (!rt || !event) return null;
+let recovery = { reads: [], writes: [] };
+if (['PREVIEW', 'APPLY'].includes(event.type)) {
+  recovery = shadowRecovery(event);
+  return [{ event: { type: 'TICK' } }, null, null, recovery.reads, recovery.writes];
+}
 if (event.type === 'SAMPLE') {
   if (!${JSON.stringify(inputs.map(([key]) => key))}.includes(event.key)) return null;
-  rt.observer = sessionObserver.recordSessionSample(rt.observer, event);
   rt.samples[event.key] = { value: typeof event.value === 'number' && Number.isFinite(event.value) ? event.value : null,
     observedAtMs: Number.isSafeInteger(event.observedAtMs) ? event.observedAtMs : Date.now(),
     revision: ++rt.sampleSerial };
+  recovery = shadowRecovery({ type: 'SAMPLE', key: event.key, ...rt.samples[event.key] });
+  // Recovery owns its post-cutover queue. Normal recording resumes from the
+  // reducer's seed after activation; old restart handling cannot erase proof.
+  if (!shadowRecoveryBusy()) rt.observer = sessionObserver.recordSessionSample(rt.observer, event);
   flow.set('essShadow', rt);
 } else if (!['BOOT', 'TICK', 'PLAN_TICK', 'POLL'].includes(event.type)) return null;
+else recovery = shadowRecovery({ type: 'TICK' });
 // Any first input also recovers after a config-only deploy without a restarted Inject.
 if (!rt.started) return [null, {}, event.type === 'POLL' ? {} : null];
 if (event.type === 'POLL') return [null, null, {}];
 if (!rt.booted || event.type === 'BOOT') return null;
-return [{ event: { type: event.type === 'PLAN_TICK' ? 'PLAN_TICK' : 'TICK' } }, null, null];
+return [{ event: { type: event.type === 'PLAN_TICK' ? 'PLAN_TICK' : 'TICK' } }, null, null, recovery.reads, recovery.writes];
 `;
 
 const ledgerStart = `
@@ -116,7 +131,7 @@ rt.bootReads[msg.slot] = sessionLedger.decodeSessionSlot(raw, msg.slot);
 if (msg.error && !missing) rt.bootReadFailed = true;
 if (!rt.bootReads.a || !rt.bootReads.b) { flow.set('essShadow', rt); return null; }
 const selected = sessionLedger.selectLatestSessionSlot(rt.bootReads.a, rt.bootReads.b);
-rt.ledger = { ready: !rt.bootReadFailed && selected.kind !== 'invalid',
+rt.ledger = { ready: !flow.get('essShadowWriteFence') && !rt.bootReadFailed && selected.kind !== 'invalid',
   record: selected.kind === 'valid' ? selected.record : null,
   slot: selected.kind === 'valid' ? selected.slot : null };
 rt.booted = true;
@@ -157,6 +172,7 @@ return { event: { type: result.ok ? 'PRICE_UPDATED' : 'PRICE_INVALID' } };
 `;
 
 const plannerAdapter = `
+shadowRecovery({ type: 'TICK' });
 const rt = flow.get('essShadow');
 if (!rt?.booted || !['BOOT', 'TICK', 'PLAN_TICK', 'LEDGER_SAVED', 'PRICE_UPDATED',
     'PRICE_INVALID', 'TELEMETRY_INVALID', 'BROKER_CONNECTED'].includes(msg.event?.type)) return null;
@@ -165,7 +181,7 @@ const window = timeGrid.nextMobilityWindow(nowMs);
 const snapshot = telemetry.normalizeTelemetry(rt.samples, nowMs, rt.config.config);
 if (rt.prefix !== rt.config.config.sessionFilePrefix) { rt.ledger.ready = false; rt.io = null; }
 let write = null;
-if (rt.ledger.ready && snapshot.ok && !rt.io) {
+if (rt.ledger.ready && snapshot.ok && !rt.io && !flow.get('essShadowWriteFence') && !shadowRecoveryBusy()) {
   const evaluated = sessionObserver.refreshUnissuedSessionOffer(rt.observer, rt.ledger.record, window, nowMs);
   rt.observer = evaluated.state;
   rt.sessionPending = evaluated.pending;
@@ -191,6 +207,7 @@ if (rt.ledger.ready && snapshot.ok && !rt.io) {
           filename: rt.prefix + '-' + slot + '.json' };
         write = { filename: rt.io.filename, payload: rt.io.bytes,
           requestId: rt.io.id, generation: rt.generation };
+        if (!shadowAcquireWrite('ordinary', write, rt.io)) { write = null; rt.io = null; }
         rt.lastOrdinaryWriteAtMs = nowMs;
       }
     }
@@ -216,9 +233,10 @@ if (prices) {
     ok: prices.ok && code === 'OK' };
 }
 const plan = planner.buildShadowPlan({ nowMs, config: rt.config.config, window,
-  telemetry: snapshot, tariff: prices, session: rt.ledger.ready && !rt.io && !rt.sessionPending ? rt.ledger.record : null });
+  telemetry: snapshot, tariff: prices, session: rt.ledger.ready && !rt.io && !rt.sessionPending &&
+    !flow.get('essShadowWriteFence') && !shadowRecoveryBusy() ? rt.ledger.record : null });
 // Storage uncertainty dominates other invalid input: never display a usable candidate.
-if (!rt.ledger.ready || rt.io || rt.sessionPending) {
+if (!rt.ledger.ready || rt.io || rt.sessionPending || flow.get('essShadowWriteFence') || shadowRecoveryBusy()) {
   plan.status = 'PLAN_INVALID'; plan.reason = rt.ledger.ready && !rt.io && rt.sessionPending
     ? rt.sessionReason || 'SESSION_BOUNDARY_PENDING' : 'SESSION_LEDGER_INVALID';
   plan.cycles = []; plan.validUntilMs = null;
@@ -252,18 +270,24 @@ return [write, intents];
 
 const verifyAdapter = `
 const rt = flow.get('essShadow');
-const io = rt?.io;
-if (!io || io.generation !== rt.generation || msg.generation !== rt.generation ||
-    msg.requestId !== io.id || msg.filename !== io.filename ||
-    io.filename !== rt.config.config.sessionFilePrefix + '-' + io.slot + '.json') return null;
-const exactBytes = !msg.error && Buffer.isBuffer(msg.payload) && msg.payload.equals(Buffer.from(io.bytes, 'utf8'));
+const settled = shadowSettleWrite('ordinary', msg);
+if (!settled) return null;
+if (!rt || shadowInvalidateOldWrite(rt, msg.generation)) return null;
+const io = settled.lease.ordinary;
+if (io.filename !== rt.config.config.sessionFilePrefix + '-' + io.slot + '.json') {
+  rt.io = null; rt.ledger.ready = false;
+  flow.set('essShadow', rt);
+  return null;
+}
+const exactBytes = settled.exact;
 const decoded = exactBytes ? sessionLedger.decodeSessionSlot(msg.payload.toString('utf8'), io.slot) : null;
 const exact = exactBytes && decoded.kind === 'valid' &&
   sessionLedger.encodeSessionRecord(decoded.record) === io.bytes;
 rt.io = null;
-if (exact) rt.ledger = { ready: true, record: decoded.record, slot: io.slot };
+if (exact) rt.ledger = { ready: !settled.lease.failed, record: decoded.record, slot: io.slot };
 else rt.ledger.ready = false;
 flow.set('essShadow', rt);
+if (settled.wasFailed) return null;
 return { event: { type: exact ? 'LEDGER_SAVED' : 'TICK' } };
 `;
 
@@ -319,6 +343,8 @@ return [runtime, retained, debug];
 `;
 
 export function buildEssShadowFlow() {
+  const recoverySupport = () => embed('config', 'time-grid', 'telemetry', 'session-ledger', 'session-observer', 'session-recovery') +
+    writeFenceHelpers + recoveryHelpers;
   const policy = runtimePublishPolicy();
   const nodes = [{ id: tab, type: 'tab', label: 'Cerbo ESS + EV shadow (READ ONLY)', disabled: false,
     info: 'Passive observer. Select all thirteen local input services and fill site limits. Configure HTTP and MQTT credentials in their credential dialogs only.' }];
@@ -339,8 +365,14 @@ export function buildEssShadowFlow() {
   inject('shadow-tibber-poll', 'Tibber poll every 5 minutes', 'POLL', true, '300');
   fn('shadow-config', 'LOCAL CONFIG: non-secret site limits', localConfig + embed('config') + configAdapter,
     [['shadow-router']], { initialize: "flow.set('essShadowGeneration', (flow.get('essShadowGeneration') || 0) + 1);\nflow.set('essShadow', null);" });
-  fn('shadow-router', 'Allowlisted inputs / ledger boot gate', embed('session-ledger', 'session-observer') + routerAdapter,
-    [['shadow-planner'], ['shadow-ledger-start'], ['shadow-tibber-request']]);
+  fn('shadow-router', 'Allowlisted inputs / ledger boot gate', recoverySupport() + routerAdapter,
+    [['shadow-planner'], ['shadow-ledger-start'], ['shadow-tibber-request'], ['shadow-recovery-read'], ['shadow-recovery-write']]);
+  fn('shadow-recovery-config', 'LOCAL RECOVERY: operator facts; default disabled', recoveryConfigAdapter,
+    [['shadow-router']], { initialize: recoveryConfigInitialize });
+  for (const action of ['PREVIEW', 'APPLY']) add('shadow-recovery-' + action.toLowerCase(), 'inject',
+    'MANUAL RECOVERY ' + action, [['shadow-recovery-config']], {
+      props: [{ p: 'topic', vt: 'str' }], topic: action, repeat: '', crontab: '', once: false, onceDelay: '0.5',
+    });
   for (const [key, serviceType, path] of inputs) {
     add(`shadow-input-${key}`, `victron-input-${serviceType}`, `SELECT SERVICE: ${key}`,
       [[`shadow-sample-${key}`]], { service: '', serviceObj: {}, path,
@@ -353,6 +385,18 @@ export function buildEssShadowFlow() {
   const reader = { filename: 'filename', filenameType: 'msg', format: '', encoding: 'none',
     chunk: false, sendError: true, allProps: true };
   add('shadow-ledger-read', 'file in', 'Read boot slots', [['shadow-ledger-collect']], reader);
+  add('shadow-recovery-read', 'file in', 'Read recovery sources / check audit absence', [['shadow-recovery-result']], reader);
+  add('shadow-recovery-write', 'file', 'Recovery authorized bytes: overwrite and close', [['shadow-recovery-readback']], {
+    filename: 'filename', filenameType: 'msg', appendNewline: false, createDir: false,
+    overwriteFile: 'true', encoding: 'utf8',
+  });
+  add('shadow-recovery-readback', 'file in', 'Read recovery closed file as exact bytes', [['shadow-recovery-result']], reader);
+  fn('shadow-recovery-result', 'Correlate recovery raw readback / retain pending owner', recoverySupport() + recoveryResultAdapter,
+    [['shadow-planner'], ['shadow-recovery-read'], ['shadow-recovery-write']]);
+  add('shadow-catch-recovery', 'catch', 'Scoped recovery writer errors', [['shadow-error-recovery']], {
+    scope: ['shadow-recovery-write'], uncaught: false,
+  });
+  fn('shadow-error-recovery', 'Sanitize recovery writer failure identity', recoveryCatchAdapter, [['shadow-recovery-result']]);
   fn('shadow-ledger-collect', 'Validate newest slot before boot completion', embed('session-ledger') + ledgerCollect,
     [['shadow-planner']]);
   fn('shadow-tibber-request', 'Public price query / request identity', embed('tariff') + requestAdapter,
@@ -364,7 +408,7 @@ export function buildEssShadowFlow() {
   fn('shadow-tibber-response', 'Correlate / reduce HTTP envelope', embed('config', 'time-grid', 'tariff') + responseAdapter,
     [['shadow-planner']]);
   fn('shadow-planner', 'Shadow plan / durable session candidates',
-    embed('config', 'time-grid', 'telemetry', 'session-ledger', 'session-observer', 'planner') + plannerAdapter,
+    recoverySupport() + embed('planner') + plannerAdapter,
     [['shadow-ledger-write'], ['shadow-publish']]);
   // Core overwrite mode emits its output only after the write stream closes.
   add('shadow-ledger-write', 'file', 'Overwrite inactive slot and close', [['shadow-ledger-readback']], {
@@ -372,7 +416,7 @@ export function buildEssShadowFlow() {
     overwriteFile: 'true', encoding: 'utf8',
   });
   add('shadow-ledger-readback', 'file in', 'Read closed file byte-for-byte', [['shadow-ledger-verify']], reader);
-  fn('shadow-ledger-verify', 'Accept only correlated exact readback', embed('session-ledger') + verifyAdapter,
+  fn('shadow-ledger-verify', 'Accept only correlated exact readback', embed('session-ledger') + writeFenceHelpers + verifyAdapter,
     [['shadow-planner']]);
   fn('shadow-publish', 'Task-5 projection / exact topic allowlist', embed('mqtt-payload') + publishAdapter,
     [['shadow-mqtt-runtime'], ['shadow-mqtt-retained'], ['shadow-debug']]);

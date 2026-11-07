@@ -1,5 +1,6 @@
 // Core scopes select authority. Generated reducers never dispatch on envelope
 // source IDs, editable node names/types, or message-provided role/key fields.
+import { writeFenceHelpers } from './ess-shadow-write-fence-adapter.mjs';
 const broker = `
 // Status may arrive before BOOT/config creates runtime. Preserve both the
 // connection state and pending announcement across that initialization.
@@ -27,10 +28,9 @@ return { event: { type: 'PRICE_INVALID' } };
 `;
 
 const ledger = `
-if (!rt) return null;
-const io = rt.io;
-if (!msg.error || !io || io.generation !== rt.generation || msg.generation !== rt.generation ||
-    msg.requestId !== io.id || msg.filename !== io.filename) return null;
+if (!msg.error || !shadowFenceMatches(flow.get('essShadowWriteFence'), msg, 'ordinary')) return null;
+shadowSettleWrite('ordinary', { ...msg, payload: null });
+if (!rt || shadowInvalidateOldWrite(rt, msg.generation)) return null;
 rt.io = null; rt.ledger.ready = false;
 flow.set('essShadow', rt);
 return { event: { type: 'TICK' } };
@@ -38,6 +38,7 @@ return { event: { type: 'TICK' } };
 
 const telemetry = key => `
 if (!rt || !(msg.error || msg.status?.fill === 'red')) return null;
+rt.inputFaultSerial = (rt.inputFaultSerial || 0) + 1;
 delete rt.samples[${JSON.stringify(key)}];
 flow.set('essShadow', rt);
 return { event: { type: 'TELEMETRY_INVALID' } };
@@ -48,5 +49,5 @@ export function buildScopedStatusAdapter(role, key = null) {
   if (role === 'telemetry' && (typeof key !== 'string' || !key)) throw new TypeError('Telemetry key required');
   const body = role === 'telemetry' ? telemetry(key) : { broker, http, ledger }[role];
   if (typeof body !== 'string') throw new TypeError('Unknown scoped role');
-  return "const rt = flow.get('essShadow');\n" + body;
+  return (role === 'ledger' ? writeFenceHelpers : '') + "const rt = flow.get('essShadow');\n" + body;
 }
