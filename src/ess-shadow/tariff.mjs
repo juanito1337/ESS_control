@@ -37,8 +37,14 @@ export function normalizeTariff(payload, input = {}) {
       !finite(maxPriceAgeSeconds) || maxPriceAgeSeconds <= 0) return result;
   if (ageMs > maxPriceAgeSeconds * 1000) return fail('PRICE_STALE');
   if (!object(payload)) return fail('PRICE_MISSING');
-  if (Object.hasOwn(payload, 'errors') &&
-      (!Array.isArray(payload.errors) || payload.errors.length > 0)) return fail('PRICE_GRAPHQL_ERROR');
+  if (Object.hasOwn(payload, 'errors')) {
+    if (!Array.isArray(payload.errors)) return fail('PRICE_GRAPHQL_ERROR');
+    if (payload.errors.length > 0) {
+      const unauthorized = payload.errors.some(error => error?.extensions?.code === 'UNAUTHENTICATED' ||
+        (typeof error?.message === 'string' && error.message.trim().toLowerCase() === 'invalid token'));
+      return fail(unauthorized ? 'PRICE_GRAPHQL_UNAUTHORIZED' : 'PRICE_GRAPHQL_ERROR');
+    }
+  }
   const homes = payload.data?.viewer?.homes;
   if (!Array.isArray(homes) || homes.length !== 1) return fail('PRICE_HOME_COUNT');
   const info = homes[0]?.currentSubscription?.priceInfo;

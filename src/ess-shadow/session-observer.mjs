@@ -7,10 +7,25 @@ const KEYS = ['evStatus', 'evSessionEnergy', 'evSessionTime'];
 const MAX_EVENTS = 128;
 const close = (a, b) => Math.abs(a - b) <= 1000;
 const possibleEnergy = elapsedMs => 26 * (Math.max(0, elapsedMs) + 30000) / 3600000 + 0.01 + 1e-12;
-const copy = state => ({ ...state, events: [...state.events], samples: { ...state.samples } });
+const numeric = value => Number.isFinite(value) && value >= 0;
+const copy = state => ({ ...state, events: [...state.events], samples: { ...state.samples },
+  lastNumeric: { ...state.lastNumeric } });
+
+function movementBaseline(state, key) {
+  // Recovery can seed the latest samples without a movement history.
+  const latest = state.samples[key]?.value;
+  return state.lastNumeric[key] ?? (numeric(latest) ? latest : undefined);
+}
+
+function storeSample(state, event) {
+  if (event.key !== 'evStatus') {
+    state.lastNumeric[event.key] = numeric(event.value) ? event.value : movementBaseline(state, event.key);
+  }
+  state.samples[event.key] = event;
+}
 
 export function createSessionObserver() {
-  return { events: [], samples: {}, serial: 0, usedEnergy: 0, usedTime: 0,
+  return { events: [], samples: {}, lastNumeric: {}, serial: 0, usedEnergy: 0, usedTime: 0,
     connected: null, candidate: null, proposal: null, continuity: false,
     boundary: false, reset: false, lastTimer: null, tailPendingEnergy: null,
     initialized: false, restartUncertain: false, windowAmbiguous: false, fault: null };
@@ -61,7 +76,7 @@ export function evaluateSessionObserver(input, record, window, nowMs) {
     state.lastTimer = accepted.sessionTimeSeconds;
     state.proposal = null;
   }
-  const fresh = sample => sample && Number.isFinite(sample.value) && sample.value >= 0 &&
+  const fresh = sample => sample && numeric(sample.value) &&
     Number.isSafeInteger(sample.observedAtMs) && sample.observedAtMs <= nowMs && nowMs - sample.observedAtMs <= 30000;
   const observation = () => {
     const e = state.samples.evSessionEnergy, t = state.samples.evSessionTime, s = state.samples.evStatus;
@@ -80,9 +95,10 @@ export function evaluateSessionObserver(input, record, window, nowMs) {
     if (previousSample && event.observedAtMs < previousSample.observedAtMs) {
       state.fault = 'SESSION_TIME_ROLLBACK'; return result({ reason: state.fault, fault: state.fault });
     }
-    state.samples[event.key] = event;
+    const previousValue = movementBaseline(state, event.key);
+    storeSample(state, event);
     if (event.key === 'evSessionTime' && record?.connected && state.connected &&
-        Number.isFinite(event.value) && previousSample && event.value < previousSample.value) {
+        Number.isFinite(event.value) && previousValue !== undefined && event.value < previousValue) {
       // A reset seen without a disconnect breaks the accepted identity even
       // when another timer replaces it before a fresh energy sample arrives.
       state.fault = 'SESSION_TIME_ROLLBACK';
@@ -95,11 +111,11 @@ export function evaluateSessionObserver(input, record, window, nowMs) {
       }
       // Inspect every meter, even one replaced before an independent timer.
       // Regression still requires two pairs to latch, but cannot remain neutral.
-      if (event.value < (previousSample?.value ?? record.lastSessionEnergyKwh)) {
+      if (event.value < (previousValue ?? record.lastSessionEnergyKwh)) {
         // A replacement may precede its delayed disconnect status. Preserve
         // the uncommitted high as uncertainty, not credit, across that edge.
-        if (previousSample?.value > record.lastSessionEnergyKwh) {
-          state.tailPendingEnergy = Math.max(state.tailPendingEnergy ?? 0, previousSample.value);
+        if (previousValue > record.lastSessionEnergyKwh) {
+          state.tailPendingEnergy = Math.max(state.tailPendingEnergy ?? 0, previousValue);
         }
         state.continuity = false; state.boundary = true; state.candidate = null;
       }
@@ -116,9 +132,9 @@ export function evaluateSessionObserver(input, record, window, nowMs) {
       }
       state.connected = connected;
       if (!connected && record?.connected) {
-        const meter = state.samples.evSessionEnergy;
-        if (meter && meter.value > record.lastSessionEnergyKwh) {
-          state.tailPendingEnergy = Math.max(state.tailPendingEnergy ?? 0, meter.value);
+        const meter = movementBaseline(state, 'evSessionEnergy');
+        if (meter > record.lastSessionEnergyKwh) {
+          state.tailPendingEnergy = Math.max(state.tailPendingEnergy ?? 0, meter);
         }
         // The edge alone proves disconnection, not an energy delta. Persist the
         // old meter unchanged before processing subsequent queued evidence.
@@ -127,7 +143,7 @@ export function evaluateSessionObserver(input, record, window, nowMs) {
           sessionTimeSeconds: state.lastTimer ?? 0, accountingNeutral: true });
       }
     }
-    if (event.key === 'evSessionEnergy' && record && !record.connected &&
+    if (event.key === 'evSessionEnergy' && record && !record.connected && fresh(event) &&
         (event.value === 0 || event.value < record.lastSessionEnergyKwh)) state.reset = true;
     // A reset witness does not attribute a later higher meter. Latch every
     // possible old tail before another energy message can replace it, even
@@ -231,11 +247,11 @@ export function refreshUnissuedSessionOffer(input, record, window, nowMs) {
     if (event.key === 'evStatus' && (!Number.isInteger(event.value) || event.value === 0 ||
         event.value > 24 || (event.value >= 8 && event.value <= 19))) return result(true);
     if (event.key === 'evSessionEnergy' &&
-        (event.value < Math.max(obs.sessionEnergyKwh, previous?.value ?? 0) ||
+        (event.value < Math.max(obs.sessionEnergyKwh, movementBaseline(state, event.key) ?? 0) ||
          event.value - record.lastSessionEnergyKwh > possibleEnergy(event.observedAtMs - record.updatedAtMs))) return result(true);
     if (event.key === 'evSessionTime' &&
-        (event.value < (previous?.value ?? 0) || !close(event.observedAtMs - event.value * 1000, record.lastSessionStartMs))) return result(true);
-    state.events.shift(); state.samples[event.key] = event;
+        (event.value < (movementBaseline(state, event.key) ?? 0) || !close(event.observedAtMs - event.value * 1000, record.lastSessionStartMs))) return result(true);
+    state.events.shift(); storeSample(state, event);
     const e = state.samples.evSessionEnergy, t = state.samples.evSessionTime, s = state.samples.evStatus;
     if (e.revision <= state.usedEnergy || t.revision <= state.usedTime) continue;
     if ([e, t, s].some(sample => nowMs - sample.observedAtMs > 30000)) return result(true);

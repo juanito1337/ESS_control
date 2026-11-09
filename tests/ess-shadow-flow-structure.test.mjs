@@ -266,10 +266,12 @@ for (const remapped of [false, true]) {
     const graph = new Map(h.nodes.map(n => [n.id, n]));
     for (const ingress of h.nodes.filter(n => ['catch', 'status'].includes(n.type))) {
       assert.ok(ingress.scope?.length);
+      const targets = ingress.wires.flat();
+      if (targets.length === 0) continue;
       const scoped = ingress.scope.map(id => graph.get(id));
       const roles = new Set(scoped.map(n => n.type === 'mqtt out' ? 'broker' : n.type === 'http request' ? 'http' : n.id));
       assert.equal(roles.size, 1, 'one Core scope cannot grant multiple roles');
-      for (const target of ingress.wires.flat()) {
+      for (const target of targets) {
         const parents = h.nodes.filter(n => n.wires?.flat().includes(target));
         assert.ok(parents.every(n => ['catch', 'status'].includes(n.type)), 'reducer is reachable only from scoped Core nodes');
         assert.deepEqual(new Set(parents.flatMap(n => n.scope)), new Set(ingress.scope));
@@ -334,6 +336,27 @@ test('HTTP credentials stay in Node-RED storage and the endpoint cannot be overr
   assert.deepEqual(Object.keys(request).sort(), ['followRedirects', 'generation', 'payload', 'requestId', 'requestTimeout']);
   assert.ok(request.payload.query.includes('today { total startsAt }'));
   assert.equal(request.followRedirects, false);
+});
+
+test('File In catches consume only duplicate native errors and retain correlated output', () => {
+  const targets = {
+    'shadow-ledger-read': 'shadow-ledger-collect',
+    'shadow-ledger-readback': 'shadow-ledger-verify',
+    'shadow-recovery-read': 'shadow-recovery-result',
+    'shadow-recovery-readback': 'shadow-recovery-result',
+  };
+  const catcher = byId.get('shadow-catch-file-read');
+  assert.equal(catcher?.type, 'catch');
+  assert.equal(catcher.uncaught, false);
+  assert.deepEqual(new Set(catcher.scope), new Set(Object.keys(targets)));
+  assert.equal(catcher.wires.flat().length, 0);
+  for (const [source, target] of Object.entries(targets)) {
+    const reader = byId.get(source);
+    assert.equal(reader.sendError, true);
+    assert.equal(reader.allProps, true);
+    assert.deepEqual(reader.wires, [[target]]);
+    assert.deepEqual(flow.filter(n => n.type === 'catch' && n.scope?.includes(source)).map(n => n.id), [catcher.id]);
+  }
 });
 
 test('blank publish-only broker uses retained offline LWT without premature online birth', () => {
@@ -418,24 +441,64 @@ test('corrupt sibling blocks usable balance; two valid slots select the highest 
   }
 });
 
-test('two corrupt slots publish only sanitized PLAN_INVALID with SESSION_LEDGER_INVALID', () => {
+test('two corrupt slots publish only sanitized status and an invalid plan', () => {
   const h = configured();
   const event = boot(h, '{secret-body', '{secret-error');
   const outgoing = payloads(publish(h, h.run('shadow-planner', event)));
-  assert.deepEqual(outgoing.map(m => m.topic), ['ess_control/cerbo/plan']);
-  assert.equal(outgoing[0].payload.status, 'PLAN_INVALID');
-  assert.equal(outgoing[0].payload.reason, 'SESSION_LEDGER_INVALID');
+  assert.deepEqual(outgoing.map(m => m.topic), ['ess_control/cerbo/status', 'ess_control/cerbo/plan']);
+  assert.equal(outgoing[0].payload.availability, 'offline');
+  assert.equal(outgoing[1].payload.status, 'PLAN_INVALID');
+  assert.equal(outgoing[1].payload.reason, 'SESSION_LEDGER_INVALID');
   assert.equal(JSON.stringify(outgoing).includes('secret'), false);
   assert.equal(h.runtime.io, null);
+});
+
+test('corrupt boot status exposes good prices on cadence while the ledger remains blocked', () => {
+  const h = configured();
+  const broker = fill => h.core({ status: { source: { id: 'shadow-mqtt-runtime' }, fill } });
+  const tick = { event: { type: 'TICK' } };
+  const requests = h.run('shadow-ledger-start')[0];
+  samples(h); prices(h);
+  assert.equal(h.run('shadow-ledger-collect', { ...requests[0], payload: Buffer.from('{secret') }), null);
+  assert.deepEqual(publish(h, h.run('shadow-planner', broker('green'))), []);
+  assert.equal(h.run('shadow-publish', { kind: 'STATUS' }), null);
+  const event = h.run('shadow-ledger-collect', { ...requests[1], error: { code: 'ENOENT' } });
+  const outgoing = payloads(publish(h, h.run('shadow-planner', event)));
+  const status = outgoing.find(m => m.topic.endsWith('/status'));
+  const plan = outgoing.find(m => m.topic.endsWith('/plan')).payload;
+  assert.ok(status);
+  assert.equal(status.retain, false);
+  assert.equal(status.payload.schema_version, 1);
+  assert.match(status.payload.plan_id, /^fnv1a-[0-9a-f]{8}$/);
+  assert.equal(status.payload.plan_id, plan.plan_id);
+  assert.equal(status.payload.availability, 'offline');
+  assert.equal(status.payload.plan_status, 'PLAN_INVALID');
+  assert.equal(status.payload.reason, 'SESSION_LEDGER_INVALID');
+  assert.equal(status.payload.tariff_reason, 'OK');
+  assert.equal(status.payload.current_price_eur_per_kwh, 0.2);
+  assert.equal(plan.status, 'PLAN_INVALID');
+  assert.equal(plan.reason, 'SESSION_LEDGER_INVALID');
+  assert.equal(plan.valid_until, null);
+  assert.deepEqual(plan.cycles, []);
+  assert.equal(JSON.stringify(outgoing).includes('secret'), false);
+  h.time(NOW + 9999);
+  assert.deepEqual(publish(h, h.run('shadow-planner', tick)), []);
+  h.time(NOW + 10000);
+  assert.deepEqual(publish(h, h.run('shadow-planner', tick)).map(m => m.topic), ['ess_control/cerbo/status']);
+  assert.equal(broker('red'), null);
+  h.time(NOW + 20000);
+  assert.deepEqual(publish(h, h.run('shadow-planner', tick)), []);
 });
 
 test('unreadable storage fails closed even when the other slot is valid', () => {
   const h = configured();
   const requests = h.run('shadow-ledger-start')[0];
   h.run('shadow-ledger-collect', { ...requests[0], error: { code: 'EACCES', message: 'secret' } });
-  h.run('shadow-ledger-collect', { ...requests[1],
+  const event = h.run('shadow-ledger-collect', { ...requests[1],
     payload: filePayload('shadow-ledger-read', Buffer.from(JSON.stringify(record()), 'utf8')) });
   assert.equal(h.runtime.ledger.ready, false);
+  const output = payloads(publish(h, h.run('shadow-planner', event)));
+  assert.equal(output.find(m => m.topic.endsWith('/status'))?.payload.reason, 'SESSION_LEDGER_INVALID');
 });
 
 test('a changed record becomes current only after byte-exact inactive-slot readback', () => {
@@ -595,6 +658,15 @@ test('price ticks advance intervals, expire freshness and detect uncovered now w
 for (const [name, envelope, code] of [
   ['unauthorized', { statusCode: 401, payload: 'secret' }, 'PRICE_HTTP_UNAUTHORIZED'],
   ['forbidden', { statusCode: 403, payload: 'secret' }, 'PRICE_HTTP_UNAUTHORIZED'],
+  ['GraphQL invalid token', { statusCode: 200, payload: { ...priceBody(), errors: [
+    { message: ' \tInVaLiD ToKeN\n ', extensions: { private: 'secret' } },
+  ] } }, 'PRICE_GRAPHQL_UNAUTHORIZED'],
+  ['GraphQL unauthenticated code', { statusCode: 200, payload: { errors: [
+    { message: 'secret', extensions: { code: 'UNAUTHENTICATED', private: 'secret' } },
+  ] } }, 'PRICE_GRAPHQL_UNAUTHORIZED'],
+  ['GraphQL near match', { statusCode: 200, payload: { errors: [
+    { message: 'invalid token secret', extensions: { code: 'unauthenticated' } },
+  ] } }, 'PRICE_GRAPHQL_ERROR'],
   ['HTTP error', { statusCode: 503, payload: 'secret' }, 'PRICE_HTTP_ERROR'],
   ['bad JSON', { statusCode: 200, payload: '{secret' }, 'PRICE_JSON_INVALID'],
   ['response transport', { statusCode: 200, error: { message: 'secret' }, payload: priceBody() }, 'PRICE_TRANSPORT_ERROR'],
@@ -613,9 +685,15 @@ for (const [name, envelope, code] of [
   assert.equal(h.runtime.tariff?.currentOk, false);
   assert.equal(h.runtime.tariff?.currentPrice, null);
   assert.deepEqual(plain(h.runtime.tariff?.intervals), []);
-  h.run('shadow-planner', event);
+  const output = payloads(publish(h, h.run('shadow-planner', event)));
+  const status = output.find(m => m.topic.endsWith('/status')).payload;
+  assert.equal(status.tariff_reason, code);
+  assert.equal(status.current_price_eur_per_kwh, null);
+  assert.equal(status.price_horizon, null);
   assert.equal(h.runtime.view.tariff.code, code);
   assert.equal(JSON.stringify(h.runtime.tariff).includes('secret'), false);
+  assert.equal(JSON.stringify(output).toLowerCase().includes('invalid token'), false);
+  assert.equal(JSON.stringify(output).includes('secret'), false);
   const failed = plain(h.runtime.tariff);
   assert.equal(h.run('shadow-tibber-response', { ...request, statusCode: 200, payload: priceBody() }), null);
   assert.deepEqual(plain(h.runtime.tariff), failed);
@@ -972,7 +1050,10 @@ test('a latched ledger failure cannot leave a usable cycle or schedule in an inv
   h.run('shadow-ledger-verify', readback({ ...write, payload: 'mismatch' }));
   samples(h, 2);
   const output = payloads(publish(h, h.run('shadow-planner', { event: { type: 'TICK' } })));
-  const plan = output[0].payload;
+  const status = output.find(m => m.topic.endsWith('/status')).payload;
+  const plan = output.find(m => m.topic.endsWith('/plan')).payload;
+  assert.equal(status.availability, 'offline');
+  assert.equal(status.reason, 'SESSION_LEDGER_INVALID');
   assert.equal(plan.reason, 'SESSION_LEDGER_INVALID');
   assert.deepEqual(plan.cycles, []);
   assert.equal(plan.planned_kwh, null);
@@ -1122,6 +1203,62 @@ test('a refreshed old session on reconnect remains provisional until reset evide
   assert.equal(h.runtime.ledger.ready, true);
   assert.equal(h.runtime.ledger.record.connected, true);
   assert.equal(h.runtime.ledger.record.deliveredKwh, 4.125);
+});
+
+test('a null meter cannot authorize writing the old four kWh as a new session', () => {
+  const h = disconnectedFour();
+  const atMs = NOW + 600_000; // Enough time to deliver 4 kWh since the new anchor at NOW + 5s.
+  refreshSamples(h, atMs);
+  prices(h);
+  const valid = h.runtime.config;
+  const invalid = h.run('shadow-config', { topic: 'SAMPLE', key: 'evSessionEnergy',
+    value: 'invalid', observedAtMs: atMs });
+  assert.equal(invalid.event.value, null);
+  h.runtime.config = valid;
+  sampleAndPlan(h, 'evStatus', 1, atMs);
+  h.run('shadow-router', invalid);
+  sampleAndPlan(h, 'evSessionTime', 595, atMs);
+  for (const offset of [1, 2]) {
+    assert.equal(sampleAndPlan(h, 'evSessionEnergy', 4, atMs + offset * 1000)[0], null);
+    assert.equal(sampleAndPlan(h, 'evSessionTime', 595 + offset, atMs + offset * 1000)[0], null);
+    assert.equal(h.runtime.ledger.record.deliveredKwh, 4);
+    assert.equal(h.runtime.view.plan.reason, 'SESSION_BOUNDARY_PENDING');
+  }
+  for (const offset of [3, 4]) {
+    settle(h, sampleAndPlan(h, 'evSessionEnergy', 0, atMs + offset * 1000));
+    settle(h, sampleAndPlan(h, 'evSessionTime', 595 + offset, atMs + offset * 1000));
+  }
+  assert.equal(h.runtime.ledger.record.connected, true);
+  assert.equal(h.runtime.ledger.record.deliveredKwh, 4);
+});
+
+test('a null meter between an unpaired high and reset preserves the unsettled tail', () => {
+  const h = configured();
+  boot(h, JSON.stringify(record({ deliveredKwh: 4, lastSessionEnergyKwh: 4 })));
+  samples(h, 4); samples(h, 4); prices(h);
+  settle(h, h.run('shadow-planner', { event: { type: 'TICK' } }));
+  for (const [key, value, second] of [
+    ['evSessionEnergy', 4.1, 3], ['evSessionEnergy', null, 4], ['evSessionEnergy', 0, 5],
+    ['evStatus', 0, 6], ['evStatus', 1, 7],
+  ]) settle(h, sampleAndPlan(h, key, value, NOW + second * 1000));
+  for (const second of [20, 21]) {
+    assert.equal(sampleAndPlan(h, 'evSessionEnergy', 0.125, NOW + second * 1000)[0], null);
+    assert.equal(sampleAndPlan(h, 'evSessionTime', second - 10, NOW + second * 1000)[0], null);
+    assert.equal(h.runtime.ledger.record.deliveredKwh, 4);
+    assert.equal(h.runtime.view.plan.reason, 'SESSION_BOUNDARY_PENDING');
+  }
+  assert.equal(h.runtime.observer.tailPendingEnergy, 4.1);
+});
+
+test('a null timer between connected samples cannot hide a timer rollback', () => {
+  const h = ready();
+  settle(h, h.run('shadow-planner', { event: { type: 'TICK' } }));
+  for (const [value, second] of [[1802, 2], [null, 3], [1801, 4]]) {
+    assert.equal(sampleAndPlan(h, 'evSessionTime', value, NOW + second * 1000)[0], null);
+  }
+  assert.equal(h.runtime.observer.fault, 'SESSION_TIME_ROLLBACK');
+  assert.equal(h.runtime.ledger.ready, false);
+  assert.equal(h.runtime.view.plan.reason, 'SESSION_LEDGER_INVALID');
 });
 
 test('restart during a pending reconnect preserves total but cannot prove missing old tails', () => {

@@ -256,13 +256,10 @@ const intents = [];
 if (msg.event.type === 'BROKER_CONNECTED' ||
     (rt.brokerConnected === true && flow.get('essShadowBrokerAnnouncementPending'))) intents.push({ kind: 'CONNECTED' });
 const publishPlan = changed || renew || periodic || ['PLAN_TICK', 'BROKER_CONNECTED'].includes(msg.event.type);
-if (!rt.ledger.ready) { if (publishPlan) intents.push({ kind: 'PLAN' }); }
-else {
-  if (msg.event.type === 'BOOT') intents.push({ kind: 'BOOT' });
-  intents.push({ kind: 'STATUS' });
-  if (publishPlan) intents.push({ kind: 'PLAN' });
-  if (changed) intents.push({ kind: 'EVENT', code: plan.status === 'PLAN_INVALID' ? 'PLAN_INVALID' : 'PLAN_CHANGED' });
-}
+if (rt.ledger.ready && msg.event.type === 'BOOT') intents.push({ kind: 'BOOT' });
+intents.push({ kind: 'STATUS' });
+if (publishPlan) intents.push({ kind: 'PLAN' });
+if (rt.ledger.ready && changed) intents.push({ kind: 'EVENT', code: plan.status === 'PLAN_INVALID' ? 'PLAN_INVALID' : 'PLAN_CHANGED' });
 rt.lastPlanId = plan.planId;
 flow.set('essShadow', rt);
 node.status({ fill: plan.status === 'PLAN_INVALID' ? 'red' : 'blue', shape: 'dot', text: plan.status });
@@ -295,7 +292,7 @@ return { event: { type: exact ? 'LEDGER_SAVED' : 'TICK' } };
 const publishAdapter = `
 const rt = flow.get('essShadow');
 if (!rt?.booted || !rt.view || rt.brokerConnected === false ||
-    (!rt.ledger.ready && !['PLAN', 'CONNECTED'].includes(msg.kind))) return null;
+    (!rt.ledger.ready && !['STATUS', 'PLAN', 'CONNECTED'].includes(msg.kind))) return null;
 const runtime = [], retained = [], debug = [];
 const discovery = mqttPayload.buildDiscoveryMessages();
 const allowed = new Set(['ess_control/cerbo/status', 'ess_control/cerbo/plan', 'ess_control/cerbo/event',
@@ -446,11 +443,16 @@ export function buildEssShadowFlow() {
   };
   scopedRole('broker', 'broker', ['shadow-mqtt-runtime', 'shadow-mqtt-retained']);
   scopedRole('http', 'http', ['shadow-tibber-http']);
-  // File-in errors retain their normal correlated boot/readback output.
   scopedRole('ledger', 'ledger', ['shadow-ledger-write']);
   for (const [key] of inputs) scopedRole(`telemetry-${key}`, 'telemetry', [`shadow-input-${key}`], key);
   add('shadow-instructions', 'comment', 'READ ONLY: select inputs, enter site limits, configure local credentials', [], {
     info: 'Core + Victron input nodes only. Broker account must be publish-only. Two session slots live in the Node-RED writable user directory; retain them across deployments. Both boot reads finish before publication. Discovery expires status after 30 seconds and plans after 180 seconds.',
+  });
+  // Core File In also emits an error notification. Its normal output carries
+  // the correlated result to the reducer, so consume the duplicate here.
+  add('shadow-catch-file-read', 'catch', 'Consume duplicate File In errors', [[]], {
+    scope: ['shadow-ledger-read', 'shadow-ledger-readback', 'shadow-recovery-read', 'shadow-recovery-readback'],
+    uncaught: false,
   });
   return nodes;
 }

@@ -10,7 +10,7 @@ const REASONS = ['INPUT_INVALID', 'INPUT_TIME_INVALID', 'CONFIG_INVALID', 'WINDO
 const EVENT_CODES = ['STARTUP', 'PLAN_CHANGED', 'PLAN_INVALID', 'TELEMETRY_INVALID',
   'TELEMETRY_STALE', 'PRICE_INVALID', 'PRICE_STALE', 'SESSION_LEDGER_INVALID'];
 const TARIFF_REASONS = ['OK', 'PRICE_INVALID', 'PRICE_TIME_INVALID', 'PRICE_STALE',
-  'PRICE_MISSING', 'PRICE_GRAPHQL_ERROR', 'PRICE_HOME_COUNT', 'PRICE_VALUE_INVALID',
+  'PRICE_MISSING', 'PRICE_GRAPHQL_UNAUTHORIZED', 'PRICE_GRAPHQL_ERROR', 'PRICE_HOME_COUNT', 'PRICE_VALUE_INVALID',
   'PRICE_TIMESTAMP_INVALID', 'PRICE_DUPLICATE_CONFLICT', 'PRICE_CADENCE_INVALID',
   'PRICE_CADENCE_MIXED', 'PRICE_OVERLAP', 'PRICE_GAP', 'PRICE_NOW_NOT_COVERED',
   'PRICE_HORIZON_INCOMPLETE', 'PRICE_HTTP_UNAUTHORIZED', 'PRICE_HTTP_ERROR',
@@ -83,7 +83,7 @@ export function buildStatusPayload(input = {}) {
   const ev = connected ? telemetry.evcs : null;
   const status = member(safePlan.status, PLAN_STATUSES, 'PLAN_INVALID');
   return {
-    schema_version: 1, observed_at: iso(nowMs),
+    schema_version: 1, plan_id: planId(safePlan.planId), observed_at: iso(nowMs),
     availability: telemetryOk && tariffOk && tariff.ok === true && status !== 'PLAN_INVALID' ? 'online' : 'offline',
     telemetry_availability: telemetryOk ? 'online' : 'offline',
     control_owner: 'EXTERNAL_OR_NONE', plan_status: status,

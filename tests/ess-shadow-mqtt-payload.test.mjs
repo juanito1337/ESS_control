@@ -189,10 +189,13 @@ test('status and plan recursively exclude secrets and service identifiers', () =
     telemetry: { ...telemetry, errors: [new Error(secret)], secret,
       evcs: { ...telemetry.evcs, mode: secret, state: secret, secret } },
     tariff: { ...tariff, secret, currentPrice: { secret } } };
-  const json = JSON.stringify([buildStatusPayload(hostileInput), buildPlanPayload(hostilePlan)]);
+  const hostileStatus = buildStatusPayload(hostileInput);
+  assert.equal(hostileStatus.plan_id, null);
+  assert.equal(buildStatusPayload({ ...input, plan: null }).plan_id, null);
+  const json = JSON.stringify([hostileStatus, buildPlanPayload(hostilePlan)]);
   for (const word of forbidden) assert.equal(json.includes(word), false, word);
   assert.deepEqual(Object.keys(buildStatusPayload(input)).sort(), [
-    'schema_version', 'observed_at', 'availability', 'telemetry_availability', 'control_owner', 'plan_status', 'reason', 'tariff_reason',
+    'schema_version', 'plan_id', 'observed_at', 'availability', 'telemetry_availability', 'control_owner', 'plan_status', 'reason', 'tariff_reason',
     'ev_connected', 'ev_state', 'ev_mode', 'ev_power_kw', 'ev_current_a', 'ev_session_energy_kwh',
     'battery_soc', 'min_soc', 'current_price_eur_per_kwh', 'next_start', 'next_end',
     'target_kwh', 'missing_kwh', 'telemetry_age_s', 'price_age_s', 'price_horizon',
@@ -218,7 +221,7 @@ test('availability is retained and display entities expire after missed publishe
 test('status projects typed telemetry with ISO times and independently derived ages', () => {
   assert.deepEqual(buildStatusPayload({ ...input,
     telemetry: { ...telemetry, maxAgeMs: 999999 }, tariff: { ...tariff, ageMs: 999999 } }), {
-    schema_version: 1, observed_at: '2026-11-01T12:00:00.000Z', availability: 'online', telemetry_availability: 'online',
+    schema_version: 1, plan_id: 'fnv1a-1234abcd', observed_at: '2026-11-01T12:00:00.000Z', availability: 'online', telemetry_availability: 'online',
     control_owner: 'EXTERNAL_OR_NONE', plan_status: 'PLAN_VALID', reason: 'CHEAPEST_BELOW_CAP', tariff_reason: 'OK',
     ev_connected: true, ev_state: 'CHARGING', ev_mode: 'MANUAL', ev_power_kw: 6.912,
     ev_current_a: 10.123, ev_session_energy_kwh: 8.275, battery_soc: 74.123, min_soc: 20,
