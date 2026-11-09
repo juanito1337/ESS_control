@@ -133,6 +133,38 @@ class FuturePricesTests(unittest.TestCase):
         summary = self.render_joined('Planstatus', attrs, states)
         self.assertIn('08.11.2026 00:15 +0100 – 08.11.2026 00:20 +0100', summary)
 
+    def test_price_difference_accounts_for_mqtt_plan_rounding(self):
+        for tariff_price, plan_price, display, material_difference in [
+            (0.0078125, 0.007813, '0.007812', None),
+            (-0.0000001, 0, '-0.000000', None),
+            (0.0078125, 0.007814, '0.007812', '0.007814'),
+        ]:
+            with self.subTest(tariff_price=tariff_price, plan_price=plan_price):
+                attrs, states = joined_fixture()
+                attrs[STATUS]['price_horizon']['prices'][0] = tariff_price
+                attrs[PLAN]['cycles'][0].update(start='2026-11-07T23:00:00Z', end='2026-11-07T23:15:00Z',
+                                               price_eur_per_kwh=plan_price)
+                row = self.render_joined('Morgen', attrs, states).splitlines()[2]
+                self.assertIn(f'| {display} | **Laden vorgeschlagen**', row)
+                if material_difference is None:
+                    self.assertNotIn('Planpreis', row)
+                else:
+                    self.assertIn(f'Planpreis {material_difference} EUR/kWh', row)
+
+    def test_summary_prefers_future_proposal_to_ongoing_proposal(self):
+        attrs, states = joined_fixture()
+        ongoing = attrs[PLAN]['cycles'][0]
+        ongoing.update(start=iso(NOW), end='2026-11-07T23:00:00Z')
+        later = dict(ongoing, start='2026-11-07T23:15:00Z', end='2026-11-07T23:30:00Z')
+        attrs[PLAN]['cycles'].append(later)
+        summary = self.render_joined('Planstatus', attrs, states)
+        self.assertIn('Nächstes vorgeschlagenes Intervall** 08.11.2026 00:15 +0100', summary)
+        self.assertNotIn('Nächstes vorgeschlagenes Intervall** 07.11.2026 23:59:50', summary)
+        attrs[PLAN]['cycles'].pop()
+        summary = self.render_joined('Planstatus', attrs, states)
+        self.assertIn('Aktuell vorgeschlagenes Intervall** 07.11.2026 23:59:50 +0100', summary)
+        self.assertNotIn('Nächstes vorgeschlagenes Intervall', summary)
+
     def test_selection_uses_absolute_instants_in_repeated_berlin_hour(self):
         now = datetime.fromisoformat('2026-10-25T00:10:00+00:00')
         attrs, states = joined_fixture(now)

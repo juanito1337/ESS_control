@@ -201,6 +201,16 @@ class DashboardTests(unittest.TestCase):
         attrs[STATUS]['plan_id'] = attrs[PLAN]['plan_id'] = 'fnv1a-12345678'
         self.assertIn('| Start', self.render(attrs, states)[1])
 
+    def test_main_plan_legacy_fallback_distinguishes_absent_and_null_ids(self):
+        attrs, states = fixture()
+        del attrs[PLAN]['plan_id']
+        self.assertIn('| Start', self.render(attrs, states)[1])
+        for entity, plan_id in [(STATUS, None), (PLAN, None), (PLAN, 'malformed')]:
+            with self.subTest(entity=entity, plan_id=plan_id):
+                attrs, states = fixture()
+                attrs[entity]['plan_id'] = plan_id
+                self.assert_blocked(attrs, states)
+
     def test_telemetry_outage_keeps_price_but_hides_actuals_and_plan(self):
         attrs, states = fixture()
         attrs[STATUS]['telemetry_availability'] = 'offline'

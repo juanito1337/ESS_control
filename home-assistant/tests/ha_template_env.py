@@ -24,6 +24,20 @@ LOCAL_ZONE = ZoneInfo("Europe/Berlin")
 _MISSING = object()
 
 
+class _States:
+    def __init__(self, values, attributes):
+        self.values = values
+        self.attributes = attributes
+
+    def __call__(self, entity_id):
+        return self.values.get(entity_id, 'unknown')
+
+    def __getitem__(self, entity_id):
+        if entity_id not in self.values:
+            return None
+        return SimpleNamespace(attributes=self.attributes.get(entity_id, {}))
+
+
 def _number(value):
     try:
         return math.isfinite(float(value))
@@ -89,8 +103,8 @@ def render_template(template, *, states=None, attributes=None, now=None,
     """Render with explicit entityID→state/attribute inputs and an aware clock.
 
     The returned text intentionally remains text; MQTT None→unknown handling is
-    an HA integration behavior, not implemented by this helper. Only callable
-    ``states(entity_id)`` is supported, not HA's domain/object state traversal.
+    an HA integration behavior, not implemented by this helper. The state
+    model supports ``states(entity_id)`` and ``states[entity_id].attributes``.
     Jinja's normal filters/tests, plus the small HA API subset below, are exposed.
     """
     state_values = {} if states is None else states
@@ -111,7 +125,7 @@ def render_template(template, *, states=None, attributes=None, now=None,
     })
     environment.tests['match'] = lambda value, pattern: re.match(pattern, value) is not None
     environment.globals.update({
-        "states": lambda entity_id: state_values.get(entity_id, "unknown"),
+        "states": _States(state_values, attribute_values),
         "state_attr": lambda entity_id, name: attribute_values.get(entity_id, {}).get(name),
         "now": lambda: clock_value.astimezone(LOCAL_ZONE),
         "timedelta": timedelta,

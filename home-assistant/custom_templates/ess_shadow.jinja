@@ -101,9 +101,16 @@
  and p.status in statuses and states(plan_entity) == p.status
  and plan_age is not none and 0 <= plan_age <= 180 %}
 {% set plan_ok = plan_fresh and until is not none and until.tzinfo is not none and as_timestamp(until) > clock %}
-{% set identified = s.plan_id is string and s.plan_id is match('^fnv1a-[0-9a-f]{8}\\Z') and s.plan_id == p.plan_id %}
+{% set status_state = states[status_entity] %}
+{% set plan_state = states[plan_entity] %}
+{% set status_attrs = status_state.attributes if status_state is defined and status_state is not none else {} %}
+{% set plan_attrs = plan_state.attributes if plan_state is defined and plan_state is not none else {} %}
+{% set plan_id_ok = p.plan_id is string and p.plan_id is match('^fnv1a-[0-9a-f]{8}\\Z') %}
+{% set identified = plan_id_ok and s.plan_id is string and s.plan_id == p.plan_id %}
+{# Only a missing key indicates a legacy producer. A published null is invalid. #}
+{% set legacy_identity = 'plan_id' not in status_attrs and ('plan_id' not in plan_attrs or plan_id_ok) %}
 {% set aligned = status_ok and plan_fresh and s.plan_status == p.status and s.reason == p.reason
- and heartbeat >= as_timestamp(created) and (s.plan_id is none or identified) %}
+ and heartbeat >= as_timestamp(created) and (identified or legacy_identity) %}
 {% set known_reason = p.reason in plan_reasons.get(p.status, []) %}
 {% set blocked = aligned and p.status == 'PLAN_INVALID' and known_reason %}
 {% set usable = aligned and plan_ok and telemetry_ok and price_ok and p.status in ['PLAN_VALID', 'PLAN_PARTIAL'] %}
@@ -139,7 +146,7 @@
 {% elif as_timestamp(end) <= clock %}{% set check.finished = check.finished + 1 %}
 {% else %}
 {% set check.rows = check.rows + [{'start_ts': as_timestamp(start), 'end_ts': as_timestamp(end),
- 'price': '%.6f' | format(c.price_eur_per_kwh), 'amps': '%.1f' | format(c.current_a),
+ 'price': c.price_eur_per_kwh, 'amps': '%.1f' | format(c.current_a),
  'power': '%.3f' | format(c.power_kw), 'energy': '%.3f' | format(c.energy_kwh),
  'cost': '%.3f' | format(c.cost_eur)}] %}
 {% endif %}
@@ -208,7 +215,7 @@ Geschätzte Plankosten: {{ ('%.3f' | format(p.total_cost_eur)) ~ ' EUR' if p.tot
 {% if check.rows | length %}
 | Start (Berlin) | Ende (Berlin) | EUR/kWh | A | kW | kWh | EUR |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-{% for row in check.rows %}| {{ berlin_time(row.start_ts, true) }}{{ ' (läuft zeitlich)' if row.start_ts < clock else '' }} | {{ berlin_time(row.end_ts, true) }} | {{ row.price }} | {{ row.amps }} | {{ row.power }} | {{ row.energy }} | {{ row.cost }} |
+{% for row in check.rows %}| {{ berlin_time(row.start_ts, true) }}{{ ' (läuft zeitlich)' if row.start_ts < clock else '' }} | {{ berlin_time(row.end_ts, true) }} | {{ '%.6f' | format(row.price) }} | {{ row.amps }} | {{ row.power }} | {{ row.energy }} | {{ row.cost }} |
 {% endfor %}
 {% elif p.cycles | length %}Keine zukünftigen Intervalle im noch zeitlich gültigen Plan.{% endif %}
 {% endif %}
@@ -276,11 +283,12 @@ Altersangaben enthalten die seit observed_at verstrichene Zeit. Die Statusmeldun
 {% else %}
 **Plan gültig** — {{ reasons[p.reason] }}.
 {% endif %}
-{% set upcoming = check.rows | selectattr('start_ts', 'lt', deadline_ts) | sort(attribute='start_ts') %}
+{% set eligible = check.rows | selectattr('start_ts', 'lt', deadline_ts) | sort(attribute='start_ts') %}
+{% set upcoming = eligible | selectattr('start_ts', 'gt', clock) | list %}
 
-{% if upcoming %}
-{% set next = upcoming | first %}
-**Nächstes vorgeschlagenes Intervall** {{ berlin_time(next.start_ts, true) }} – {{ berlin_time([next.end_ts, deadline_ts] | min, true) }} · {{ next.power }} kW.
+{% if eligible %}
+{% set interval = (upcoming if upcoming else eligible) | first %}
+**{{ 'Nächstes vorgeschlagenes Intervall' if upcoming else 'Aktuell vorgeschlagenes Intervall' }}** {{ berlin_time(interval.start_ts, true) }} – {{ berlin_time([interval.end_ts, deadline_ts] | min, true) }} · {{ interval.power }} kW.
 {% elif p.cycles | length == 0 %}
 Keine Ladeintervalle vorgeschlagen.
 {% else %}
@@ -307,15 +315,17 @@ Strompreise nicht verfügbar oder veraltet.
 {% if ((current and price_ok and slot <= clock < first) or (not current and slot > clock))
  and as_local(as_datetime(slot)).date() == day %}
 {% set slot_end = slot + step %}
-{% set price = '%.6f' | format(s.current_price_eur_per_kwh if current else prices[index]) %}
+{% set price = s.current_price_eur_per_kwh if current else prices[index] %}
 {% set proposal = namespace(labels=[]) %}
 {% if comparison_ready and slot < deadline_ts %}
 {% for cycle in check.rows %}
 {% set overlap_start = [cycle.start_ts, slot] | max %}
 {% set overlap_end = [cycle.end_ts, slot_end, deadline_ts] | min %}
 {% if overlap_start < overlap_end %}
+{# The MQTT plan price is rounded to six decimals, then represented as a double. #}
+{% set tolerance = 0.0000005 + (cycle.price | abs) * 1.1102230246251565e-16 %}
 {% set label -%}
-**Laden vorgeschlagen** {{ berlin_time(overlap_start) }} – {{ berlin_time(overlap_end) }} · {{ cycle.power }} kW{% if cycle.price != price %} · abweichender Planpreis {{ cycle.price }} EUR/kWh{% endif %}
+**Laden vorgeschlagen** {{ berlin_time(overlap_start) }} – {{ berlin_time(overlap_end) }} · {{ cycle.power }} kW{% if (cycle.price - price) | abs > tolerance %} · abweichender Planpreis {{ '%.6f' | format(cycle.price) }} EUR/kWh{% endif %}
 {%- endset %}
 {% set proposal.labels = proposal.labels + [label] %}
 {% endif %}
@@ -331,7 +341,7 @@ Strompreise nicht verfügbar oder veraltet.
 {% set labels = 'Kein ausführbarer Vorschlag' if infeasible else 'Keine Ladung vorgeschlagen' %}
 {% endif %}
 {% set row -%}
-| {{ '**Aktuell** ' if current else '' }}{{ berlin_time(slot) }} – {{ berlin_time(slot_end) }} | {{ price }} | {{ labels }}{% if (comparison_ready or infeasible) and slot < deadline_ts < slot_end %} · ab {{ berlin_time(deadline_ts) }} außerhalb des Planungsfensters{% endif %} |
+| {{ '**Aktuell** ' if current else '' }}{{ berlin_time(slot) }} – {{ berlin_time(slot_end) }} | {{ '%.6f' | format(price) }} | {{ labels }}{% if (comparison_ready or infeasible) and slot < deadline_ts < slot_end %} · ab {{ berlin_time(deadline_ts) }} außerhalb des Planungsfensters{% endif %} |
 {%- endset %}
 {% set table.rows = table.rows + [row] %}
 {% endif %}
