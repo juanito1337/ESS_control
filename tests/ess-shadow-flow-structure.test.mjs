@@ -523,6 +523,8 @@ test('Saturday price is published with age and tariff reason while restart uncer
   assert.equal(status.tariff_reason, 'PRICE_HORIZON_INCOMPLETE');
   assert.equal(status.current_price_eur_per_kwh, 0.2);
   assert.equal(status.price_age_s, 1);
+  assert.deepEqual(status.price_horizon, { start: '2026-11-07T14:00:00.000Z', interval_minutes: 60,
+    prices: [...Array(9).fill(0.2), ...Array(24).fill(0.21)], valid_until: '2026-11-07T13:14:38.259Z' });
   assert.equal(plan.status, 'PLAN_INVALID');
   assert.deepEqual(plan.cycles, []);
   assert.equal(h.runtime.tariff.ok, false);
@@ -531,6 +533,32 @@ test('Saturday price is published with age and tariff reason while restart uncer
   assert.equal(h.runtime.view.tariff.ok, false);
   assert.equal(h.runtime.view.tariff.currentOk, true);
   assert.equal(h.runtime.view.tariff.code, 'PRICE_HORIZON_INCOMPLETE');
+});
+
+test('status publishes the today-only horizon with the original fetch and configured expiry', () => {
+  const h = configured();
+  h.runtime.config.config.maxPriceAgeSeconds = 40;
+  const start = Date.parse('2026-11-01T22:15:00Z');
+  const body = priceBody();
+  body.data.viewer.homes[0].currentSubscription.priceInfo.today = [0.2, -0.1, 0, 0.89].map((total, i) => ({
+    total, startsAt: new Date(start + (i - 1) * 900_000).toISOString(),
+  }));
+  boot(h); samples(h);
+  const request = h.run('shadow-tibber-request');
+  h.time(NOW + 5000);
+  const event = h.run('shadow-tibber-response', { ...request, statusCode: 200, payload: body });
+  const statusAt = (time, trigger) => {
+    h.time(time);
+    const output = payloads(publish(h, h.run('shadow-planner', trigger)));
+    return output.find(m => m.topic.endsWith('/status')).payload;
+  };
+  const fresh = statusAt(NOW + 10_000, event);
+  assert.equal(fresh.tariff_reason, 'PRICE_HORIZON_INCOMPLETE');
+  assert.deepEqual(fresh.price_horizon, { start: '2026-11-01T22:15:00.000Z', interval_minutes: 15,
+    prices: [-0.1, 0, 0.89], valid_until: '2026-11-01T22:00:40.000Z' });
+  const expired = statusAt(NOW + 40_001, { event: { type: 'TICK' } });
+  assert.equal(expired.tariff_reason, 'PRICE_STALE');
+  assert.equal(expired.price_horizon, null);
 });
 
 test('price ticks advance intervals, expire freshness and detect uncovered now without reviving incomplete plans', () => {

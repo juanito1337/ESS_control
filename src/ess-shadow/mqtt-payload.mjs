@@ -44,9 +44,38 @@ function validTariff(snapshot, nowMs) {
     snapshot.fetchedAtMs <= nowMs && finite(snapshot.currentPrice);
 }
 
+function displayPriceHorizon(tariff, nowMs, maxPriceAgeSeconds) {
+  const { code, fetchedAtMs, intervalMinutes, intervals, coverageEndMs } = tariff;
+  if (!['OK', 'PRICE_HORIZON_INCOMPLETE'].includes(code) ||
+      ![15, 60].includes(intervalMinutes) || !Array.isArray(intervals) || !time(coverageEndMs) ||
+      !finite(maxPriceAgeSeconds) || maxPriceAgeSeconds <= 0) return null;
+
+  const validUntilMs = Math.floor(Math.min(coverageEndMs, fetchedAtMs + maxPriceAgeSeconds * 1000));
+  if (!time(validUntilMs) || validUntilMs <= nowMs) return null;
+
+  const cadenceMs = intervalMinutes * 60_000;
+  const maxSlots = intervalMinutes === 15 ? 196 : 49;
+  const prices = [];
+  let previousEnd = null;
+  let startMs = null;
+  for (const slot of intervals) {
+    if (!object(slot) || !Number.isSafeInteger(slot.startMs) || !time(slot.startMs) ||
+        !Number.isSafeInteger(slot.endMs) || !time(slot.endMs) || slot.endMs - slot.startMs !== cadenceMs ||
+        (previousEnd !== null && slot.startMs !== previousEnd) || !finite(slot.totalEurPerKwh)) return null;
+    previousEnd = slot.endMs;
+    if (slot.startMs <= nowMs && nowMs < slot.endMs) startMs = slot.endMs;
+    if (slot.startMs > nowMs) {
+      prices.push(slot.totalEurPerKwh);
+      if (prices.length > maxSlots) return null;
+    }
+  }
+  if (startMs === null || previousEnd !== coverageEndMs) return null;
+  return { start: iso(startMs), interval_minutes: intervalMinutes, prices, valid_until: iso(validUntilMs) };
+}
+
 /** Pure display projection. Raw input objects and error values never enter payloads. */
 export function buildStatusPayload(input = {}) {
-  const { nowMs, plan, telemetry, tariff } = input ?? {};
+  const { nowMs, plan, telemetry, tariff, maxPriceAgeSeconds } = input ?? {};
   const safePlan = object(plan) ? plan : {};
   const telemetryOk = time(nowMs) && validTelemetry(telemetry, nowMs);
   const tariffOk = time(nowMs) && validTariff(tariff, nowMs);
@@ -73,6 +102,7 @@ export function buildStatusPayload(input = {}) {
     target_kwh: quantity(safePlan.targetKwh), missing_kwh: quantity(safePlan.missingKwh),
     telemetry_age_s: telemetryOk ? quantity((nowMs - telemetry.observedAtMs) / 1000) : null,
     price_age_s: tariffOk ? quantity((nowMs - tariff.fetchedAtMs) / 1000) : null,
+    price_horizon: tariffOk ? displayPriceHorizon(tariff, nowMs, maxPriceAgeSeconds) : null,
   };
 }
 

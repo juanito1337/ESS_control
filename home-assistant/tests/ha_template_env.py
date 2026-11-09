@@ -8,7 +8,7 @@ collisions, MQTT callback ordering or native-result conversion are simulated.
 Test-local time defaults to Europe/Berlin, as required by this dashboard.
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import math
 import json
 from pathlib import Path
@@ -112,6 +112,7 @@ def render_template(template, *, states=None, attributes=None, now=None,
         "states": lambda entity_id: state_values.get(entity_id, "unknown"),
         "state_attr": lambda entity_id, name: attribute_values.get(entity_id, {}).get(name),
         "now": lambda: clock_value.astimezone(LOCAL_ZONE),
+        "timedelta": timedelta,
         "as_datetime": _as_datetime, "as_timestamp": _as_timestamp,
         "as_local": _as_local, "is_number": _number,
         "config": SimpleNamespace(time_zone="Europe/Berlin") if config is None else config,

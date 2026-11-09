@@ -100,3 +100,38 @@ views:
               action: none
             double_tap_action:
               action: none
+  - title: Strompreise
+    path: ess-shadow-preise
+    type: sections
+    max_columns: 2
+    sections:
+      - type: grid
+        cards:
+          - type: markdown
+            title: Heute
+            entity_id:
+              - sensor.ess_shadow_status
+            content: |-
+              {% from 'ess_shadow.jinja' import upcoming_prices %}
+              {{ upcoming_prices(0) | trim }}
+            tap_action:
+              action: none
+            hold_action:
+              action: none
+            double_tap_action:
+              action: none
+      - type: grid
+        cards:
+          - type: markdown
+            title: Morgen
+            entity_id:
+              - sensor.ess_shadow_status
+            content: |-
+              {% from 'ess_shadow.jinja' import upcoming_prices %}
+              {{ upcoming_prices(1) | trim }}
+            tap_action:
+              action: none
+            hold_action:
+              action: none
+            double_tap_action:
+              action: none

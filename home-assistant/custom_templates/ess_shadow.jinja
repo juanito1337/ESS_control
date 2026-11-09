@@ -1,4 +1,4 @@
-{# Native HA custom template. All current display guards live in snapshot().
+{# Native HA custom template. Overview, planning and diagnostics share snapshot().
    Suggested registry IDs: map these three plus dashboard/history IDs if renamed.
    Plan/status agreement reduces cross-topic races; it is not an atomic snapshot.
    Source ages advance by elapsed observed_at time, independent of MQTT receipt. #}
@@ -212,4 +212,67 @@ Letzte Diagnoseattribute (auch bei veralteten Daten, keine aktuellen Planmengen)
 Altersangaben enthalten die seit observed_at verstrichene Zeit. Die Statusmeldung aktualisiert normalerweise alle 10 s; die Oberfläche ist kein präziser Timer oder Steuerungsschutz.
 {% endset %}
 {{ {'overview': overview | trim, 'planning': planning | trim, 'diagnostics': diagnostics | trim} | to_json }}
+{%- endmacro %}
+
+{% macro upcoming_prices(day_offset) -%}
+{% set entity = 'sensor.ess_shadow_status' %}
+{% set local_now = now() %}
+{% set clock = as_timestamp(local_now) %}
+{% set schema = state_attr(entity, 'schema_version') %}
+{% set observed_at = state_attr(entity, 'observed_at') %}
+{% set observed = as_datetime(observed_at, none) if observed_at is string else none %}
+{% set heartbeat = as_timestamp(observed) if observed is not none and observed.tzinfo is not none else none %}
+{% set elapsed = clock - heartbeat if heartbeat is not none else none %}
+{% set status_ok = schema == 1 and schema is not boolean and states(entity) == observed_at
+ and elapsed is not none and 0 <= elapsed <= 30 %}
+{% set age = state_attr(entity, 'price_age_s') %}
+{% set price_ok = status_ok and age is number and age is not boolean and is_number(age)
+ and age >= 0 and age + elapsed <= 600 %}
+
+{% set horizon = state_attr(entity, 'price_horizon') %}
+{% set horizon = horizon if horizon is mapping else {} %}
+{% set cadence = horizon.get('interval_minutes') %}
+{% set prices = horizon.get('prices') %}
+{% set start = as_datetime(horizon.start, none) if horizon.get('start') is string else none %}
+{% set until = as_datetime(horizon.valid_until, none) if horizon.get('valid_until') is string else none %}
+{% set check = namespace(ok=false) %}
+{% if price_ok and cadence in [15, 60] and prices is sequence and prices is not string and prices is not mapping
+ and prices | length <= (196 if cadence == 15 else 49)
+ and start is not none and start.tzinfo is not none and until is not none and until.tzinfo is not none %}
+{% set step = cadence * 60 %}
+{% set first = as_timestamp(start) %}
+{% set expires = as_timestamp(until) %}
+{% set check.ok = heartbeat < first <= heartbeat + step
+ and clock < expires <= heartbeat + 600 and expires <= first + (prices | length) * step %}
+{% for price in prices %}
+{% if price is not number or price is boolean or not is_number(price) %}{% set check.ok = false %}{% endif %}
+{% endfor %}
+{% endif %}
+
+{% if not check.ok %}
+Strompreise nicht verfügbar oder veraltet.
+{% else %}
+{% set day = local_now.date() + timedelta(days=day_offset) %}
+{% set table = namespace(rows=[]) %}
+{% for price in prices %}
+{% set slot = first + loop.index0 * step %}
+{% if slot > clock %}
+{% set local_start = as_local(as_datetime(slot)) %}
+{% if local_start.date() == day %}
+{% set local_end = as_local(as_datetime(slot + step)) %}
+{% set row -%}
+| {{ local_start.strftime('%d.%m.%Y %H:%M %z') }} | {{ local_end.strftime('%d.%m.%Y %H:%M %z') }} | {{ '%.6f' | format(price) }} |
+{%- endset %}
+{% set table.rows = table.rows + [row] %}
+{% endif %}
+{% endif %}
+{% endfor %}
+{% if table.rows %}
+| Start (Berlin) | Ende (Berlin) | EUR/kWh |
+| --- | --- | ---: |
+{{ table.rows | join('\n') }}
+{% else %}
+{{ 'Heute keine bevorstehenden Preisintervalle.' if day_offset == 0 else 'Für morgen sind noch keine Preisintervalle veröffentlicht.' }}
+{% endif %}
+{% endif %}
 {%- endmacro %}

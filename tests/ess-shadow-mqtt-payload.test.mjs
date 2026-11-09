@@ -38,6 +38,64 @@ const tariff = { ok: true, currentOk: true, code: 'OK', intervalMinutes: 15, int
 const input = { nowMs: NOW, plan, telemetry, tariff };
 const forbidden = ['Bearer ', 'token-value', 'home-id', 'com.victronenergy', 'serial-number'];
 
+function priceSchedule(intervalMinutes, totals) {
+  const cadence = intervalMinutes * 60_000;
+  return { ...tariff, intervalMinutes, intervals: totals.map((totalEurPerKwh, i) => ({
+    startMs: NOW + (i - 1) * cadence, endMs: NOW + i * cadence, totalEurPerKwh,
+  })), coverageEndMs: NOW + (totals.length - 1) * cadence };
+}
+
+test('horizon starts at the current interval end and preserves all signed prices when planning is invalid', () => {
+  const status = buildStatusPayload({ ...input, nowMs: NOW + 1, maxPriceAgeSeconds: 90,
+    plan: { ...plan, status: 'PLAN_INVALID' },
+    tariff: { ...priceSchedule(15, [0.12, 0.123456789, -0.06, 0, 0.83]),
+      ok: false, code: 'PRICE_HORIZON_INCOMPLETE' } });
+  assert.equal(status.availability, 'offline');
+  assert.deepEqual(status.price_horizon, { start: '2026-11-01T12:15:00.000Z', interval_minutes: 15,
+    prices: [-0.06, 0, 0.83], valid_until: '2026-11-01T12:01:27.500Z' });
+});
+
+test('the final current slot yields a valid empty hourly horizon that expires at coverage end', () => {
+  const end = NOW + 3_600_000;
+  const status = buildStatusPayload({ ...input, nowMs: end - 5000, maxPriceAgeSeconds: 90,
+    tariff: { ...priceSchedule(60, [0.12, 0.23]), currentPrice: 0.23, fetchedAtMs: end - 5000 } });
+  assert.deepEqual(status.price_horizon, { start: '2026-11-01T13:00:00.000Z', interval_minutes: 60,
+    prices: [], valid_until: '2026-11-01T13:00:00.000Z' });
+});
+
+test('horizon fails closed for malformed intervals, coverage, cadence and source freshness', () => {
+  const schedule = priceSchedule(15, [0.12, 0.23, 0.34, 0.45]);
+  const future = schedule.intervals[2];
+  for (const [name, badTariff] of [
+    ['missing tariff', null], ['invalid reason', { ...schedule, code: 'PRICE_GAP' }],
+    ['stale source', { ...schedule, fetchedAtMs: NOW - 90_000 }],
+    ['invalid cadence', { ...schedule, intervalMinutes: 30 }],
+    ['invalid coverage', { ...schedule, coverageEndMs: schedule.coverageEndMs + 1 }],
+    ['invalid coverage type', { ...schedule, coverageEndMs: { valueOf: null, toString: null } }],
+    ['current interval absent', { ...schedule, intervals: [future, schedule.intervals[3]] }],
+    ...[
+      ['gap', { ...future, startMs: future.startMs + 1 }],
+      ['overlap', { ...future, startMs: future.startMs - 1 }],
+      ['wrong end', { ...future, endMs: future.endMs - 1 }],
+      ['nonfinite price', { ...future, totalEurPerKwh: Infinity }],
+      ['nonnumeric price', { ...future, totalEurPerKwh: '0.34' }],
+      ['missing slot', undefined],
+    ].map(([label, slot]) => [label, { ...schedule, intervals: schedule.intervals.with(2, slot) }]),
+  ]) {
+    assert.equal(buildStatusPayload({ ...input, maxPriceAgeSeconds: 90, tariff: badTariff }).price_horizon,
+      null, name);
+  }
+});
+
+test('horizon rejects excess slots rather than truncating a published schedule', () => {
+  for (const [cadence, limit] of [[15, 196], [60, 49]]) {
+    const project = count => buildStatusPayload({ ...input, maxPriceAgeSeconds: 90,
+      tariff: priceSchedule(cadence, Array(count + 2).fill(0.23)) }).price_horizon;
+    assert.equal(project(limit)?.prices.length, limit);
+    assert.equal(project(limit + 1), null);
+  }
+});
+
 // Catch coupling useful price diagnostics to session/planning eligibility or leaking errors.
 test('current tariff diagnostics remain visible under restart uncertainty with sanitized reasons', () => {
   const status = buildStatusPayload({ ...input,
@@ -137,7 +195,7 @@ test('status and plan recursively exclude secrets and service identifiers', () =
     'schema_version', 'observed_at', 'availability', 'telemetry_availability', 'control_owner', 'plan_status', 'reason', 'tariff_reason',
     'ev_connected', 'ev_state', 'ev_mode', 'ev_power_kw', 'ev_current_a', 'ev_session_energy_kwh',
     'battery_soc', 'min_soc', 'current_price_eur_per_kwh', 'next_start', 'next_end',
-    'target_kwh', 'missing_kwh', 'telemetry_age_s', 'price_age_s',
+    'target_kwh', 'missing_kwh', 'telemetry_age_s', 'price_age_s', 'price_horizon',
   ].sort());
 });
 
@@ -166,7 +224,7 @@ test('status projects typed telemetry with ISO times and independently derived a
     ev_current_a: 10.123, ev_session_energy_kwh: 8.275, battery_soc: 74.123, min_soc: 20,
     current_price_eur_per_kwh: 0.123457, next_start: '2026-11-01T12:00:00.000Z',
     next_end: '2026-11-01T12:15:00.000Z', target_kwh: 10, missing_kwh: 0,
-    telemetry_age_s: 1.25, price_age_s: 2.5,
+    telemetry_age_s: 1.25, price_age_s: 2.5, price_horizon: null,
   });
 });
 

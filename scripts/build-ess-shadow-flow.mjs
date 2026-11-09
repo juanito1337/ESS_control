@@ -242,7 +242,8 @@ if (!rt.ledger.ready || rt.io || rt.sessionPending || flow.get('essShadowWriteFe
   plan.cycles = []; plan.validUntilMs = null;
   plan.planId = planner.computePlanId(plan);
 }
-rt.view = { nowMs, plan, telemetry: snapshot, tariff: displayPrices };
+rt.view = { nowMs, plan, telemetry: snapshot, tariff: displayPrices,
+  maxPriceAgeSeconds: rt.config.config.maxPriceAgeSeconds };
 const changed = rt.lastPlanId !== plan.planId;
 // Renew one status-tick ahead of the deadline the consumer actually received.
 // The newly computed validity is not evidence that the published plan renewed.
