@@ -2,8 +2,8 @@
 
 Native Anzeige für **Home Assistant 2026.11**, Zeitzone **Europe/Berlin**.
 Die Hauptansicht zeigt Überblick, Ladeplanung, 24-h-Istverlauf und Diagnose.
-Die Ansicht **Strompreise** zeigt veröffentlichte Tibber-Preise für heute und
-morgen. Die Anzeige verwendet native Home-Assistant-Karten. Shadow schlägt
+Die Ansicht **Preise & Ladeplan** zeigt veröffentlichte Tibber-Preise
+und die dazu passenden Ladeempfehlungen für heute und morgen. Die Anzeige verwendet native Home-Assistant-Karten. Shadow schlägt
 Ladeintervalle vor und die bestehenden Regler steuern die Anlage.
 
 ## Einmalig einrichten – gemeinsam beaufsichtigt
@@ -90,12 +90,14 @@ der Preis wird unabhängig davon bis ≤600 s ausgewiesen. Quellalter enthält d
 seit `observed_at` verstrichene Zeit. MQTT-Sensorablauf misst nur Empfangszeit;
 Historien zeichnen empfangene Werte auf. Planmengen/Kosten erscheinen erst bei
 passendem Status, frischen Quellen und nicht abgelaufenem Plan; Teilpläne zeigen
-die Fehlmenge. Getrennte Topics können kurz „Warte auf passende Statusmeldung“
-zeigen. Der Abgleich beweist keine atomare Identität. Aktualisierung meist mit
+die Fehlmenge. Der Vergleich verlangt dieselbe `plan_id` auf Status und
+Plan. Beim Wechsel kann HA kurz auf die passende Meldung warten. Aktualisierung meist mit
 dem 10-s-Status; die Oberfläche ist kein präziser Timer oder Steuerungsschutz.
 
-In **Strompreise** stehen die noch bevorstehenden veröffentlichten Zeitfenster
-mit Berliner Uhrzeit und Gesamtpreis in EUR/kWh. Die Liste verwendet das
+In **Preise & Ladeplan** stehen das laufende und die kommenden veröffentlichten
+Zeitfenster mit Berliner Uhrzeit und Gesamtpreis in EUR/kWh. Markierte
+Ladeempfehlungen zeigen die tatsächliche Überschneidung von Preis- und
+Planintervall sowie die geplante Leistung. Die Liste verwendet das
 Tibber-Raster von 15 oder 60 Minuten. Sobald Tibber die Preise für morgen
 liefert, kommen sie bei einer der regulären Abfragen hinzu. Der aktuelle
 Preis steht weiter im Überblick. Die Preisliste ist auch bei abgestecktem
@@ -106,19 +108,18 @@ Verläufe beginnen mit der Einrichtung und hängen von bestehenden Recorder-
 Filtern und Aufbewahrung ab. Ein gesperrter leerer Plan belegt keinen
 fehlenden Ladebedarf.
 
-## Bestehendes Shadow-Dashboard um Strompreise ergänzen
+## Bestehendes Dashboard für den Preisvergleich aktualisieren
 
 1. Für die Preisliste braucht der Cerbo einen Shadow-Stand, der auf
-   `ess_control/cerbo/status` das Feld `price_horizon` mitliefert. Das
+   `ess_control/cerbo/status` die Felder `price_horizon` und `plan_id` liefert. Das
    [Shadow-Artefakt](../flows-ess-shadow.json) enthält diese Erweiterung.
    Die vorhandene Shadow-Instanz vor einer beaufsichtigten Aktualisierung
    privat sichern und den installierten Graphen vor dem Deploy abgleichen.
    Die vorhandenen Victron-Eingänge, der Tibber-HTTP-Node und die MQTT-Nodes
    mit ihrer lokalen Konfiguration sind beim Abgleich zu erhalten. Siehe
    [Shadow-Anleitung](../ESS_SHADOW.md#4-nur-das-shadow-artefakt-importieren-und-alle-eingänge-wählen).
-   Ist der Graph aus `40206d9` bereits installiert, betreffen die Preisdaten
-   nur die Funktionsinhalte von `shadow-planner` und `shadow-publish`. Bei
-   älteren Ständen zuerst den installierten Graphen abgleichen.
+   Das [Paket](../docs/ESS-SHADOW-PAKET.md) enthält die Reihenfolge und die
+   optionale Offline-Übernahme der Victron-Dienstzuordnungen.
 2. Die aktualisierte [Makrodatei](custom_templates/ess_shadow.jinja) nach
    `/config/custom_templates/ess_shadow.jinja` kopieren und mit
    `homeassistant.reload_custom_templates` laden. Das bestehende MQTT-Paket

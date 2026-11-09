@@ -168,7 +168,7 @@ Nachricht ab. Bei einem HA-Neustart auf die nächste periodische Publikation war
    für `flows.json` und
    `86285b6c833414a7a4d951db6fc7e8d4b81988b78724543b71ea47549d2c6515`
    für `flows-cerbo-test.json` und
-   `39d5fd7255f41ecc51cfc6f133ce3674b272c0bf50f5316b22301d3a8691b147`
+   `9c5e08f893779635b0734487a5cbd32ce7dfc3863cb1586914be2998a3719170`
    für `flows-ess-shadow.json`. Der Build erzeugt beide separaten Artefakte; zum
    Cerbo übertragen wird hier ausschließlich `flows-ess-shadow.json`.
 2. Den abgesicherten lokalen Node-RED-Editor anmelden. **Import → select a file**
@@ -282,12 +282,17 @@ Nachricht ab. Bei einem HA-Neustart auf die nächste periodische Publikation war
    kommenden Start, das Intervallraster (15 oder 60 Minuten), die Preise in
    EUR/kWh und die Gültigkeitsgrenze. Die HA-Ansicht filtert die Werte nach
    Berliner Kalendertagen.
-   `PRICE_HTTP_UNAUTHORIZED` (401/403), `PRICE_HTTP_ERROR`, `PRICE_JSON_INVALID`
-   und `PRICE_TRANSPORT_ERROR` sind feste Diagnosecodes; keine Rohantwort teilen.
+   `PRICE_HTTP_UNAUTHORIZED` (401/403) und `PRICE_GRAPHQL_UNAUTHORIZED`
+   (erkannter Tibber-Zugangsfehler bei HTTP 200) verweisen auf den lokalen
+   Token. `PRICE_HTTP_ERROR`, `PRICE_JSON_INVALID` und `PRICE_TRANSPORT_ERROR`
+   sind weitere feste Diagnosecodes. Rohantworten bleiben lokal.
    `status.availability: offline` ist die bisherige Plan-/Dateneignung, kein
    Beweis eines getrennten Brokers. `telemetry_availability` beschreibt frische
    Messwerte; das separate Topic `ess_control/cerbo/availability` beschreibt
-   Prozess-/MQTT-Verfügbarkeit. Diese drei Signale getrennt prüfen.
+   Prozess-/MQTT-Verfügbarkeit. Nach abgeschlossenen Boot-Leseversuchen bleibt
+   der Status mit frischen Preisen und Telemetrie auch bei defektem Journal
+   verfügbar, während `SESSION_LEDGER_INVALID` Planung und Buchung sperrt.
+   `plan_id` erlaubt HA den Abgleich der Planinhalte über beide Topics.
 
    | Zustand | Bedeutung und Beobachtung |
    | --- | --- |

@@ -44,7 +44,7 @@ zuletzt geprüft wurde, lag er bei `a5ad1b9`; damit ist keine Aktualisierung auf
 GitHub behauptet. Lokale Tests sind keine Geräte-, ACL- oder elektrische Abnahme
 und keine Freigabe für unbeaufsichtigtes Laden.
 
-Das native passive [Home-Assistant-Dashboard samt kurzer Einrichtung](home-assistant/README.md) zeigt Überblick, Ladeplanung, Istverlauf, Diagnose und die veröffentlichten Tibber-Preise für heute und morgen.
+Das native passive [Home-Assistant-Dashboard samt kurzer Einrichtung](home-assistant/README.md) zeigt Überblick, Ladeplanung, Verlauf und Diagnose. Im Reiter **Preise & Ladeplan** stehen Tibber-Tarife und vorgeschlagene Ladefenster nebeneinander. [Paket und Update](docs/ESS-SHADOW-PAKET.md).
 
 ## Eigenständiger Cerbo-GX-Testflow
 
