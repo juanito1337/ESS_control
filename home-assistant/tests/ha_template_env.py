@@ -11,6 +11,7 @@ Test-local time defaults to Europe/Berlin, as required by this dashboard.
 from datetime import datetime, timedelta, timezone
 import math
 import json
+import re
 from pathlib import Path
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
@@ -108,6 +109,7 @@ def render_template(template, *, states=None, attributes=None, now=None,
         # Documented HA JSON text filters; no native-result conversion is modeled.
         "to_json": json.dumps, "from_json": json.loads,
     })
+    environment.tests['match'] = lambda value, pattern: re.match(pattern, value) is not None
     environment.globals.update({
         "states": lambda entity_id: state_values.get(entity_id, "unknown"),
         "state_attr": lambda entity_id, name: attribute_values.get(entity_id, {}).get(name),

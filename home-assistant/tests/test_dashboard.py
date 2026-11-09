@@ -182,6 +182,24 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('PRICE_HORIZON_INCOMPLETE', output)
         attrs[STATUS]['tariff_reason'] = 'PRICE_HTTP_UNAUTHORIZED'
         self.assertIn('Zugang abgelehnt', self.render(attrs, states)[2])
+        attrs[STATUS]['tariff_reason'] = 'PRICE_GRAPHQL_UNAUTHORIZED'
+        output = self.render(attrs, states)[2]
+        self.assertIn('Zugang abgelehnt', output)
+        self.assertIn('PRICE_GRAPHQL_UNAUTHORIZED', output)
+
+    def test_main_plan_keeps_legacy_status_and_checks_published_status_identity(self):
+        attrs, states = fixture()
+        self.assertIn('| Start', self.render(attrs, states)[1])
+        for status_id, plan_id in [('fnv1a-87654321', 'fnv1a-12345678'),
+                                  ('fnv1a-12345678', None),
+                                  ('fnv1a-12345678\n', 'fnv1a-12345678\n'),
+                                  ([], []), ('malformed', 'malformed')]:
+            with self.subTest(status_id=status_id, plan_id=plan_id):
+                attrs[STATUS]['plan_id'] = status_id
+                attrs[PLAN]['plan_id'] = plan_id
+                self.assert_blocked(attrs, states)
+        attrs[STATUS]['plan_id'] = attrs[PLAN]['plan_id'] = 'fnv1a-12345678'
+        self.assertIn('| Start', self.render(attrs, states)[1])
 
     def test_telemetry_outage_keeps_price_but_hides_actuals_and_plan(self):
         attrs, states = fixture()
@@ -263,6 +281,8 @@ class DashboardTests(unittest.TestCase):
         states[PLAN] = 'PLAN_PARTIAL'
         self.assertIn('Teilplan', self.render(attrs, states)[1])
         self.assertIn('Fehlmenge: 2.000 kWh', self.render(attrs, states)[1])
+        attrs[PLAN]['missing_kwh'] = 0
+        self.assertIn('Fehlmenge: <0.001 kWh', self.render(attrs, states)[1])
         for reason, expected in [('EV_ABSENT', 'Fahrzeug abwesend'),
                                  ('EV_TARGET_SATISFIED', 'Periodenziel erreicht')]:
             attrs, states = fixture()

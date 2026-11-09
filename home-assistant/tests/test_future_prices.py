@@ -1,14 +1,13 @@
 """Render the shipped price cards with deterministic status payloads and clock."""
 from datetime import datetime, timedelta
-from pathlib import Path
 import unittest
 
 import yaml
 
 from ha_template_env import render_template
+from test_dashboard import PLAN, ROOT, STATUS, fixture as plan_fixture, iso
 
 
-STATUS = 'sensor.ess_shadow_status'
 NOW = datetime.fromisoformat('2026-11-07T22:59:50+00:00')
 UNAVAILABLE = 'Strompreise nicht verfügbar oder veraltet.'
 TODAY_EMPTY = 'Heute keine bevorstehenden Preisintervalle.'
@@ -22,37 +21,48 @@ def fixture(now=NOW):
                                    prices=[-0.07, 0, 0.85], valid_until='2026-11-07T23:05:00Z'))
 
 
+def joined_fixture(now=NOW):
+    attrs, states = plan_fixture(now)
+    attrs[STATUS].update(plan_id=attrs[PLAN]['plan_id'], price_horizon=fixture(now)['price_horizon'])
+    attrs[PLAN]['deadline'] = '2026-11-07T23:45:00Z'
+    return attrs, states
+
+
 class FuturePricesTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        dashboard = yaml.safe_load((Path(__file__).resolve().parents[1] / 'ess-shadow-dashboard.yaml').read_text())
+        dashboard = yaml.safe_load((ROOT / 'ess-shadow-dashboard.yaml').read_text())
         cls.view = next((view for view in dashboard['views'] if view['path'] == 'ess-shadow-preise'), {})
         cls.cards = {card['title']: card for section in cls.view.get('sections', [])
                      for card in section['cards'] if card['type'] == 'markdown'}
 
     def render(self, title, status, *, now=NOW, state=None):
-        self.assertIn(title, self.cards)
         return render_template(self.cards[title]['content'], attributes={STATUS: status},
                                states={STATUS: status['observed_at'] if state is None else state},
                                now=now).strip()
 
-    def test_native_price_view_only_subscribes_to_status(self):
-        self.assertEqual(self.view.get('title'), 'Strompreise')
+    def render_joined(self, title, attrs, states, now=NOW):
+        self.assertIn(title, self.cards)
+        return render_template(self.cards[title]['content'], attributes=attrs, states=states,
+                               now=now).strip()
+
+    def test_native_price_view_subscribes_to_price_and_plan(self):
+        self.assertEqual(self.view.get('title'), 'Preise & Ladeplan')
         self.assertEqual(self.view.get('type'), 'sections')
-        self.assertEqual(set(self.cards), {'Heute', 'Morgen'})
+        self.assertEqual(set(self.cards), {'Planstatus', 'Heute', 'Morgen'})
         for card in self.cards.values():
-            self.assertEqual(card['entity_id'], [STATUS])
+            self.assertEqual(card['entity_id'], [STATUS, PLAN])
 
     def test_published_totals_use_berlin_day_even_if_plan_is_invalid(self):
         status = fixture()
         self.assertEqual(self.render('Heute', status), TODAY_EMPTY)
         tomorrow = self.render('Morgen', status)
         self.assertEqual(tomorrow.splitlines(), [
-            '| Start (Berlin) | Ende (Berlin) | EUR/kWh |',
-            '| --- | --- | ---: |',
-            '| 08.11.2026 00:00 +0100 | 08.11.2026 00:15 +0100 | -0.070000 |',
-            '| 08.11.2026 00:15 +0100 | 08.11.2026 00:30 +0100 | 0.000000 |',
-            '| 08.11.2026 00:30 +0100 | 08.11.2026 00:45 +0100 | 0.850000 |',
+            '| Zeit (Berlin) | Tibber EUR/kWh | Node-RED-Vorschlag |',
+            '| --- | ---: | --- |',
+            '| 00:00 +0100 – 00:15 +0100 | -0.070000 | Plan nicht verfügbar |',
+            '| 00:15 +0100 – 00:30 +0100 | 0.000000 | Plan nicht verfügbar |',
+            '| 00:30 +0100 – 00:45 +0100 | 0.850000 | Plan nicht verfügbar |',
         ])
 
     def test_today_only_hourly_prices_and_the_final_current_slot(self):
@@ -60,7 +70,7 @@ class FuturePricesTests(unittest.TestCase):
         status = fixture(now)
         status['price_horizon'] = dict(start='2026-11-07T22:00:00Z', interval_minutes=60,
                                        prices=[0.22], valid_until='2026-11-07T22:05:00Z')
-        self.assertIn('| 07.11.2026 23:00 +0100 | 08.11.2026 00:00 +0100 | 0.220000 |',
+        self.assertIn('| 23:00 +0100 – 00:00 +0100 | 0.220000 |',
                       self.render('Heute', status, now=now))
         self.assertEqual(self.render('Morgen', status, now=now), TOMORROW_EMPTY)
         status['price_horizon'].update(prices=[], valid_until='2026-11-07T22:00:00Z')
@@ -73,14 +83,151 @@ class FuturePricesTests(unittest.TestCase):
         status['price_horizon'] = dict(start='2026-10-25T02:15:00+02:00', interval_minutes=15,
                                        prices=[0.1, 0.2, 0.3, 0.4, 0.5], valid_until='2026-10-25T00:19:00Z')
         today = self.render('Heute', status, now=now)
-        self.assertIn('| 25.10.2026 02:15 +0200 | 25.10.2026 02:30 +0200 | 0.100000 |', today)
-        self.assertIn('| 25.10.2026 02:45 +0200 | 25.10.2026 02:00 +0100 | 0.300000 |', today)
-        self.assertIn('| 25.10.2026 02:15 +0100 | 25.10.2026 02:30 +0100 | 0.500000 |', today)
+        self.assertIn('| 02:15 +0200 – 02:30 +0200 | 0.100000 |', today)
+        self.assertIn('| 02:45 +0200 – 02:00 +0100 | 0.300000 |', today)
+        self.assertIn('| 02:15 +0100 – 02:30 +0100 | 0.500000 |', today)
 
     def test_render_time_excludes_started_slots_and_recomputes_the_local_date(self):
         today = self.render('Heute', fixture(), now=NOW + timedelta(seconds=10))
         self.assertNotIn('-0.070000', today)
-        self.assertIn('08.11.2026 00:15 +0100', today)
+        self.assertIn('00:15 +0100 – 00:30 +0100', today)
+
+    def test_current_price_ends_at_first_future_boundary(self):
+        attrs, states = joined_fixture()
+        cycle = attrs[PLAN]['cycles'][0]
+        cycle.update(start='2026-11-07T22:57:00Z', end='2026-11-07T23:00:00Z')
+        today = self.render_joined('Heute', attrs, states)
+        self.assertIn('**Aktuell** 23:45 +0100 – 00:00 +0100 | 0.120000', today)
+        self.assertIn('**Laden vorgeschlagen** 23:57 +0100 – 00:00 +0100 · 6.900 kW', today)
+        self.assertNotIn('Laden vorgeschlagen', self.render_joined('Morgen', attrs, states))
+        today = self.render_joined('Heute', attrs, states, now=NOW + timedelta(seconds=10))
+        self.assertNotIn('**Aktuell**', today)
+        self.assertNotIn('0.120000', today)
+
+    def test_overlap_clips_selected_cycles_and_displays_both_prices(self):
+        attrs, states = joined_fixture()
+        attrs[PLAN]['cycles'][0].update(start='2026-11-07T23:13:00Z', end='2026-11-07T23:17:32.125Z')
+        attrs[PLAN]['deadline'] = '2026-11-07T23:30:00Z'
+        rows = self.render_joined('Morgen', attrs, states).splitlines()
+        self.assertEqual(len(rows), 5)
+        self.assertIn('00:13 +0100 – 00:15 +0100 · 6.900 kW', rows[2])
+        self.assertIn('00:15 +0100 – 00:17:32.125 +0100 · 6.900 kW', rows[3])
+        for row, price in zip(rows[2:4], ['-0.070000', '0.000000']):
+            self.assertIn(f'| {price} | **Laden vorgeschlagen**', row)
+            self.assertIn('Planpreis 0.120000 EUR/kWh', row)
+        self.assertIn('Außerhalb des Planungsfensters', rows[4])
+        summary = self.render_joined('Planstatus', attrs, states)
+        self.assertIn('Günstigste Intervalle unter Preisgrenze', summary)
+        self.assertIn('08.11.2026 00:13 +0100 – 08.11.2026 00:17:32.125 +0100', summary)
+        self.assertIn('ESS-Regelung bleibt beim bestehenden Regler', summary)
+
+    def test_deadline_clips_part_of_a_tariff_slot(self):
+        attrs, states = joined_fixture()
+        attrs[PLAN]['cycles'][0].update(start='2026-11-07T23:15:00Z', end='2026-11-07T23:30:00Z')
+        attrs[PLAN]['deadline'] = '2026-11-07T23:20:00Z'
+        rows = self.render_joined('Morgen', attrs, states).splitlines()
+        self.assertIn('-0.070000 | Keine Ladung vorgeschlagen', rows[2])
+        self.assertIn('00:15 +0100 – 00:20 +0100 · 6.900 kW', rows[3])
+        self.assertIn('ab 00:20 +0100 außerhalb des Planungsfensters', rows[3])
+        self.assertIn('Außerhalb des Planungsfensters', rows[4])
+        summary = self.render_joined('Planstatus', attrs, states)
+        self.assertIn('08.11.2026 00:15 +0100 – 08.11.2026 00:20 +0100', summary)
+
+    def test_selection_uses_absolute_instants_in_repeated_berlin_hour(self):
+        now = datetime.fromisoformat('2026-10-25T00:10:00+00:00')
+        attrs, states = joined_fixture(now)
+        attrs[STATUS]['price_horizon'] = dict(start='2026-10-25T02:15:00+02:00', interval_minutes=15,
+                                             prices=[0.1, 0.2, 0.3, 0.4, 0.5], valid_until='2026-10-25T00:19:00Z')
+        attrs[PLAN]['deadline'] = '2026-10-25T01:30:00Z'
+        attrs[PLAN]['cycles'][0].update(start='2026-10-25T02:15:00+01:00', end='2026-10-25T02:29:00+01:00',
+                                       price_eur_per_kwh=0.5)
+        rows = self.render_joined('Heute', attrs, states, now).splitlines()
+        self.assertIn('| 02:15 +0200 – 02:30 +0200 | 0.100000 | Keine Ladung vorgeschlagen |', rows)
+        selected = [row for row in rows if 'Laden vorgeschlagen' in row]
+        self.assertEqual(len(selected), 1)
+        self.assertIn('02:15 +0100 – 02:29 +0100', selected[0])
+        self.assertNotIn('Planpreis', selected[0])
+
+    def test_unverified_plan_keeps_tariffs_and_shows_no_proposed_actions(self):
+        for entity, field, value in [(STATUS, 'plan_id', None), (PLAN, 'plan_id', None),
+                                     (STATUS, 'plan_id', 'fnv1a-deadbeef'),
+                                     (PLAN, 'created_at', iso(NOW - timedelta(seconds=181))),
+                                     (PLAN, 'valid_until', iso(NOW)), (PLAN, 'cycles', []),
+                                     (PLAN, 'deadline', '2026-11-08T06:00:00'),
+                                     (STATUS, 'telemetry_availability', 'offline')]:
+            with self.subTest(entity=entity, field=field, value=value):
+                attrs, states = joined_fixture()
+                attrs[entity][field] = value
+                table = self.render_joined('Morgen', attrs, states)
+                self.assertIn('0.850000 | Plan nicht verfügbar', table)
+                self.assertNotIn('Laden vorgeschlagen', table)
+                self.assertNotIn('kW', table.replace('kWh', ''))
+                summary = self.render_joined('Planstatus', attrs, states)
+                self.assertNotIn('Nächstes vorgeschlagenes Intervall', summary)
+
+    def test_known_invalid_plan_with_null_validity_is_blocked(self):
+        attrs, states = joined_fixture()
+        attrs[STATUS].update(plan_status='PLAN_INVALID', reason='SESSION_LEDGER_INVALID', telemetry_availability='offline')
+        attrs[PLAN].update(status='PLAN_INVALID', reason='SESSION_LEDGER_INVALID', valid_until=None, cycles=[])
+        states[PLAN] = 'PLAN_INVALID'
+        summary = self.render_joined('Planstatus', attrs, states)
+        self.assertIn('<ha-alert alert-type="warning">Plan gesperrt', summary)
+        self.assertIn('Plan gesperrt', summary)
+        self.assertIn('Bestätigte Ladehistorie ungültig', summary)
+        self.assertIn('0.850000 | Plan nicht verfügbar', self.render_joined('Morgen', attrs, states))
+
+    def test_partial_plan_handles_rounded_zero_shortfall(self):
+        attrs, states = joined_fixture()
+        attrs[STATUS].update(plan_status='PLAN_PARTIAL', reason='INSUFFICIENT_CHEAP_ENERGY')
+        attrs[PLAN].update(status='PLAN_PARTIAL', reason='INSUFFICIENT_CHEAP_ENERGY', missing_kwh=0)
+        states[PLAN] = 'PLAN_PARTIAL'
+        summary = self.render_joined('Planstatus', attrs, states)
+        self.assertIn('<ha-alert alert-type="warning">Teilplan', summary)
+        self.assertIn('Teilplan', summary)
+        self.assertIn('<0.001 kWh', summary)
+        self.assertIn('**Laden vorgeschlagen**', self.render_joined('Morgen', attrs, states))
+
+    def test_empty_verified_plan_reports_reason_without_selection(self):
+        for status, reason, phrase in [('PLAN_VALID', 'EV_TARGET_SATISFIED', 'Periodenziel erreicht'),
+                                       ('PLAN_VALID', 'EV_ABSENT', 'Fahrzeug abwesend'),
+                                       ('PLAN_INFEASIBLE', 'NO_CHEAP_SLOTS', 'Keine passenden günstigen Intervalle')]:
+            with self.subTest(reason=reason):
+                attrs, states = joined_fixture()
+                attrs[STATUS].update(plan_status=status, reason=reason)
+                attrs[PLAN].update(status=status, reason=reason, cycles=[], planned_kwh=0)
+                states[PLAN] = status
+                summary = self.render_joined('Planstatus', attrs, states)
+                self.assertIn(phrase, summary)
+                self.assertNotIn('kWh', summary)
+                self.assertNotIn('Nächstes vorgeschlagenes Intervall', summary)
+                table = self.render_joined('Morgen', attrs, states)
+                self.assertNotIn('Laden vorgeschlagen', table)
+                self.assertNotIn('Plan nicht verfügbar', table)
+
+    def test_incomplete_horizon_preserves_available_prices_and_diagnosis(self):
+        attrs, states = joined_fixture()
+        attrs[STATUS]['tariff_reason'] = 'PRICE_HORIZON_INCOMPLETE'
+        summary = self.render_joined('Planstatus', attrs, states)
+        self.assertIn('Veröffentlichter Preishorizont reicht nicht bis zur Planungsfrist', summary)
+        table = self.render_joined('Morgen', attrs, states)
+        self.assertIn('0.850000 | Plan nicht verfügbar', table)
+        self.assertNotIn('Laden vorgeschlagen', table)
+
+    def test_horizon_ending_before_matched_deadline_is_diagnosed(self):
+        attrs, states = joined_fixture()
+        attrs[PLAN]['deadline'] = '2026-11-08T06:00:00Z'
+        summary = self.render_joined('Planstatus', attrs, states)
+        self.assertIn('Veröffentlichter Preishorizont reicht nicht bis zur Planungsfrist', summary)
+        self.assertIn('0.850000 | Plan nicht verfügbar', self.render_joined('Morgen', attrs, states))
+
+    def test_unknown_status_reason_pair_has_no_proposal(self):
+        for status, reason in [('PLAN_VALID', 'unexpected'), ('PLAN_INFEASIBLE', 'EV_ABSENT')]:
+            attrs, states = joined_fixture()
+            attrs[STATUS].update(plan_status=status, reason=reason)
+            attrs[PLAN].update(status=status, reason=reason)
+            states[PLAN] = status
+            table = self.render_joined('Morgen', attrs, states)
+            self.assertIn('0.850000 | Plan nicht verfügbar', table)
 
     def test_absent_horizon_from_an_older_producer(self):
         status = fixture()
