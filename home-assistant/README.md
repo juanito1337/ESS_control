@@ -1,10 +1,10 @@
 # ESS Shadow in Home Assistant
 
 Native Anzeige für **Home Assistant 2026.11**, Zeitzone **Europe/Berlin**.
-Vier Bereiche: Überblick, Ladeplanung, 24-h-Istverlauf und Diagnose. Keine HACS-
-oder Custom-Card-Abhängigkeit, keine Steuerung. Bestehende Regler bleiben für die
-Anlage verantwortlich; Shadow schlägt nur Intervalle vor. Kein Node-RED-Import,
-keine erneute Serviceauswahl und keine Änderung von Token, MQTT-Konto oder Passwort.
+Die Hauptansicht zeigt Überblick, Ladeplanung, 24-h-Istverlauf und Diagnose.
+Die Ansicht **Strompreise** zeigt veröffentlichte Tibber-Preise für heute und
+morgen. Die Anzeige verwendet native Home-Assistant-Karten. Shadow schlägt
+Ladeintervalle vor und die bestehenden Regler steuern die Anlage.
 
 ## Einmalig einrichten – gemeinsam beaufsichtigt
 
@@ -41,7 +41,7 @@ keine erneute Serviceauswahl und keine Änderung von Token, MQTT-Konto oder Pass
 3. [custom_templates/ess_shadow.jinja](custom_templates/ess_shadow.jinja) als
    **`config/custom_templates/ess_shadow.jinja`** kopieren. Bestehende Dateien und
    Paketnamen vorher auf Kollisionen prüfen; nicht überschreiben. Bei Umbenennung
-   der Makrodatei auch die drei Importe im Dashboard anpassen. Das gemeinsame
+   der Makrodatei auch die Importe im Dashboard anpassen. Das gemeinsame
    `snapshot()` ist eine native HA-Vorlage, kein Add-on.
 4. **HA-Konfiguration prüfen**, Fehler zuerst beheben, dann HA beaufsichtigt
    neu starten. Damit werden Paket und Makro geladen. Spätere reine Makroänderungen
@@ -94,10 +94,39 @@ die Fehlmenge. Getrennte Topics können kurz „Warte auf passende Statusmeldung
 zeigen. Der Abgleich beweist keine atomare Identität. Aktualisierung meist mit
 dem 10-s-Status; die Oberfläche ist kein präziser Timer oder Steuerungsschutz.
 
+In **Strompreise** stehen die noch bevorstehenden veröffentlichten Zeitfenster
+mit Berliner Uhrzeit und Gesamtpreis in EUR/kWh. Die Liste verwendet das
+Tibber-Raster von 15 oder 60 Minuten. Sobald Tibber die Preise für morgen
+liefert, kommen sie bei einer der regulären Abfragen hinzu. Der aktuelle
+Preis steht weiter im Überblick. Die Preisliste ist auch bei abgestecktem
+Auto oder ungültigem Ladeplan sichtbar, solange der Status frische
+Preisdaten enthält.
+
 Verläufe beginnen mit der Einrichtung und hängen von bestehenden Recorder-
-Filtern und Aufbewahrung ab. Es gibt keine rückwirkende Auffüllung, vollständige
-zukünftige Preiskurve, PV-/Batterieprognose, Lebensdauerenergie oder behauptete
-Ersparnis. Ein gesperrter leerer Plan belegt keinen fehlenden Ladebedarf.
+Filtern und Aufbewahrung ab. Ein gesperrter leerer Plan belegt keinen
+fehlenden Ladebedarf.
+
+## Bestehendes Shadow-Dashboard um Strompreise ergänzen
+
+1. Für die Preisliste braucht der Cerbo einen Shadow-Stand, der auf
+   `ess_control/cerbo/status` das Feld `price_horizon` mitliefert. Das
+   [Shadow-Artefakt](../flows-ess-shadow.json) enthält diese Erweiterung.
+   Die vorhandene Shadow-Instanz vor einer beaufsichtigten Aktualisierung
+   privat sichern und den installierten Graphen vor dem Deploy abgleichen.
+   Die vorhandenen Victron-Eingänge, der Tibber-HTTP-Node und die MQTT-Nodes
+   mit ihrer lokalen Konfiguration sind beim Abgleich zu erhalten. Siehe
+   [Shadow-Anleitung](../ESS_SHADOW.md#4-nur-das-shadow-artefakt-importieren-und-alle-eingänge-wählen).
+   Ist der Graph aus `40206d9` bereits installiert, betreffen die Preisdaten
+   nur die Funktionsinhalte von `shadow-planner` und `shadow-publish`. Bei
+   älteren Ständen zuerst den installierten Graphen abgleichen.
+2. Die aktualisierte [Makrodatei](custom_templates/ess_shadow.jinja) nach
+   `/config/custom_templates/ess_shadow.jinja` kopieren und mit
+   `homeassistant.reload_custom_templates` laden. Das bestehende MQTT-Paket
+   und die Entity-IDs gelten weiter.
+3. Im Raw-Konfigurationseditor des ESS-Shadow-Dashboards die Ansicht
+   `ess-shadow-preise` aus dem [Dashboard-YAML](ess-shadow-dashboard.yaml)
+   unter `views` ergänzen. Bei einem unveränderten Dashboard kann das ganze
+   Dashboard-YAML übernommen werden.
 
 ## Prüfung und Entfernen
 

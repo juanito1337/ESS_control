@@ -168,7 +168,7 @@ Nachricht ab. Bei einem HA-Neustart auf die nächste periodische Publikation war
    für `flows.json` und
    `86285b6c833414a7a4d951db6fc7e8d4b81988b78724543b71ea47549d2c6515`
    für `flows-cerbo-test.json` und
-   `ad369a4e03a9f4ef291d15736cd9f984007a419a27be82a8ff7f82a106beb2f1`
+   `39d5fd7255f41ecc51cfc6f133ce3674b272c0bf50f5316b22301d3a8691b147`
    für `flows-ess-shadow.json`. Der Build erzeugt beide separaten Artefakte; zum
    Cerbo übertragen wird hier ausschließlich `flows-ess-shadow.json`.
 2. Den abgesicherten lokalen Node-RED-Editor anmelden. **Import → select a file**
@@ -275,8 +275,13 @@ Nachricht ab. Bei einem HA-Neustart auf die nächste periodische Publikation war
 
    `tariff_reason` diagnostiziert den Tarif unabhängig vom sessiondominierten
    `reason`. `PRICE_HORIZON_INCOMPLETE` erlaubt bei sonst gültiger, frischer
-   Antwort die Anzeige des aktuellen Preises, aber keinen nutzbaren Plan.
+   Antwort die Anzeige des aktuellen Preises und der veröffentlichten kommenden
+   Intervalle. Der Ladeplan braucht Preise bis zur nächsten Werktagsdeadline.
    Samstag-/Sonntagspreise können Montag 07:00 Berlin noch nicht abdecken.
+   Das zusätzliche Feld `price_horizon` auf `status` enthält den ersten
+   kommenden Start, das Intervallraster (15 oder 60 Minuten), die Preise in
+   EUR/kWh und die Gültigkeitsgrenze. Die HA-Ansicht filtert die Werte nach
+   Berliner Kalendertagen.
    `PRICE_HTTP_UNAUTHORIZED` (401/403), `PRICE_HTTP_ERROR`, `PRICE_JSON_INVALID`
    und `PRICE_TRANSPORT_ERROR` sind feste Diagnosecodes; keine Rohantwort teilen.
    `status.availability: offline` ist die bisherige Plan-/Dateneignung, kein
@@ -298,7 +303,7 @@ Nachricht ab. Bei einem HA-Neustart auf die nächste periodische Publikation war
 
 ## 7. Home Assistant als reine Anzeige
 
-Aktuelle native Vier-Bereiche-Anzeige: [Dashboard und kurze Einrichtung](home-assistant/README.md).
+Das [native Dashboard](home-assistant/README.md) zeigt Status, Ladeplanung, Verlauf und veröffentlichte Strompreise.
 
 Die elf vorhandenen Discovery-Entitäten teilen im neuen Build das Softwaregerät
 `Cerbo ESS + EV Shadow` (`ess_control_cerbo_shadow`, Hersteller `ESS_control`,
