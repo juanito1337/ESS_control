@@ -566,6 +566,8 @@ test('late HTTP responses with wrong request or generation cannot refresh tariff
 test('Saturday price is published with age and tariff reason while restart uncertainty blocks the plan', () => {
   const h = configured();
   const now = Date.parse('2026-11-07T13:04:38.259Z');
+  assert.deepEqual(plain(h.runtime.houseBatteryConfig), { targetMinSoc: 80, maxPriceEurPerKwh: null });
+  h.runtime.houseBatteryConfig.maxPriceEurPerKwh = 0.2;
   h.time(now);
   boot(h, JSON.stringify(record({ connected: false, lastSessionStartMs: null,
     disconnectedAtMs: NOW - 300_000 })));
@@ -586,6 +588,12 @@ test('Saturday price is published with age and tariff reason while restart uncer
   assert.equal(status.tariff_reason, 'PRICE_HORIZON_INCOMPLETE');
   assert.equal(status.current_price_eur_per_kwh, 0.2);
   assert.equal(status.price_age_s, 1);
+  assert.equal(status.ev_max_price_eur_per_kwh, 0.3);
+  assert.deepEqual(status.house_battery_preview, {
+    state: 'PLANNED', battery_soc: 55, baseline_min_soc: 20, target_min_soc: 80,
+    max_price_eur_per_kwh: 0.2, start: '2026-11-07T13:00:00.000Z',
+    end: '2026-11-07T23:00:00.000Z', valid_until: '2026-11-07T13:05:08.259Z',
+  });
   assert.deepEqual(status.price_horizon, { start: '2026-11-07T14:00:00.000Z', interval_minutes: 60,
     prices: [...Array(9).fill(0.2), ...Array(24).fill(0.21)], valid_until: '2026-11-07T13:14:38.259Z' });
   assert.equal(plan.status, 'PLAN_INVALID');
@@ -751,6 +759,21 @@ test('only matching file and HTTP Catch failures can invalidate a current transa
   assert.equal(h.runtime.io, null);
   assert.equal(h.runtime.ledger.ready, false);
   assert.equal(h.run('shadow-ledger-verify', readback(write)), null);
+});
+
+test('an invalid EV price limit blocks EV planning but preserves house preview and observation', () => {
+  const h = ready();
+  h.runtime.config = validateShadowConfig({ ...h.runtime.config.config, evMaxPriceEurPerKwh: '0.30' });
+  h.runtime.houseBatteryConfig.maxPriceEurPerKwh = 0.2;
+  const outgoing = payloads(publish(h, h.run('shadow-planner', { event: { type: 'BOOT' } })));
+  const status = outgoing.find(message => message.topic.endsWith('/status')).payload;
+  const plan = outgoing.find(message => message.topic.endsWith('/plan')).payload;
+  assert.equal(status.ev_max_price_eur_per_kwh, null);
+  assert.equal(status.telemetry_availability, 'online');
+  assert.equal(status.house_battery_preview.state, 'PLANNED');
+  assert.equal(plan.status, 'PLAN_INVALID');
+  assert.equal(plan.reason, 'CONFIG_INVALID');
+  assert.deepEqual(plan.cycles, []);
 });
 
 test('publish guard permits only Task-5 topics with exact retention and expiry policy', () => {

@@ -1,4 +1,4 @@
-// Product rules are fixed; local configuration cannot override them.
+// Product rules include the default tariff cap for EV charging.
 export const PRODUCT_RULES = Object.freeze({
   timezone: 'Europe/Berlin', targetKwh: 10, departureHour: 7, departureMinute: 0,
   departureWeekdays: Object.freeze([1, 2, 3, 4, 5]), maxPriceEurPerKwh: 0.30,
@@ -8,6 +8,7 @@ export const PRODUCT_RULES = Object.freeze({
 export const DEFAULT_LOCAL_CONFIG = Object.freeze({
   evPhases: null, evPhaseIndexes: null, gridConnectionLimitKw: null,
   gridReserveKw: null, gridPhaseLimitA: null, gridPhaseReserveA: null,
+  evMaxPriceEurPerKwh: PRODUCT_RULES.maxPriceEurPerKwh,
   maxTelemetryAgeSeconds: 30, maxPriceAgeSeconds: 600,
   sessionFilePrefix: '/data/home/nodered/.node-red/ess-shadow-session',
   mqttTopicPrefix: 'ess_control/cerbo',
@@ -57,6 +58,9 @@ export function validateShadowConfig(raw) {
     config.gridPhaseLimitA !== null && value.every((reserve, index) =>
       reserve >= 0 && reserve < config.gridPhaseLimitA[index]),
   'GRID_PHASE_RESERVE_REQUIRED', 'GRID_PHASE_RESERVE_INVALID');
+  const evPrice = input('evMaxPriceEurPerKwh');
+  if (finite(evPrice)) config.evMaxPriceEurPerKwh = evPrice;
+  else errors.push('EV_PRICE_LIMIT_INVALID');
   for (const [key, maximum, code] of [
     ['maxTelemetryAgeSeconds', 30, 'TELEMETRY_AGE_INVALID'],
     ['maxPriceAgeSeconds', 600, 'PRICE_AGE_INVALID'],

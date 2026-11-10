@@ -1,3 +1,5 @@
+import { buildHouseBatteryPreview } from './house-battery-plan.mjs';
+
 const PREFIX = 'ess_control/cerbo';
 const STATES = ['DISCONNECTED', 'CONNECTED', 'CHARGING', 'CHARGED',
   'WAITING_FOR_START', 'WAITING_FOR_SUN', 'CHARGING_LIMIT', 'BLOCKED_OR_TRANSITIONAL'];
@@ -75,10 +77,11 @@ function displayPriceHorizon(tariff, nowMs, maxPriceAgeSeconds) {
 
 /** Pure display projection. Raw input objects and error values never enter payloads. */
 export function buildStatusPayload(input = {}) {
-  const { nowMs, plan, telemetry, tariff, maxPriceAgeSeconds } = input ?? {};
+  const { nowMs, plan, telemetry, tariff, maxPriceAgeSeconds, evMaxPriceEurPerKwh, houseBattery } = input ?? {};
   const safePlan = object(plan) ? plan : {};
   const telemetryOk = time(nowMs) && validTelemetry(telemetry, nowMs);
   const tariffOk = time(nowMs) && validTariff(tariff, nowMs);
+  const priceHorizon = tariffOk ? displayPriceHorizon(tariff, nowMs, maxPriceAgeSeconds) : null;
   const connected = telemetryOk ? telemetry.evcs.connected : null;
   const ev = connected ? telemetry.evcs : null;
   const status = member(safePlan.status, PLAN_STATUSES, 'PLAN_INVALID');
@@ -102,7 +105,11 @@ export function buildStatusPayload(input = {}) {
     target_kwh: quantity(safePlan.targetKwh), missing_kwh: quantity(safePlan.missingKwh),
     telemetry_age_s: telemetryOk ? quantity((nowMs - telemetry.observedAtMs) / 1000) : null,
     price_age_s: tariffOk ? quantity((nowMs - tariff.fetchedAtMs) / 1000) : null,
-    price_horizon: tariffOk ? displayPriceHorizon(tariff, nowMs, maxPriceAgeSeconds) : null,
+    price_horizon: priceHorizon,
+    ev_max_price_eur_per_kwh: finite(evMaxPriceEurPerKwh) ? evMaxPriceEurPerKwh : null,
+    house_battery_preview: buildHouseBatteryPreview({
+      nowMs, houseBattery, priceHorizon, currentPrice: tariffOk ? tariff.currentPrice : null,
+    }),
   };
 }
 

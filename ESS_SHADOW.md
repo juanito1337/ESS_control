@@ -168,7 +168,7 @@ Nachricht ab. Bei einem HA-Neustart auf die nächste periodische Publikation war
    für `flows.json` und
    `86285b6c833414a7a4d951db6fc7e8d4b81988b78724543b71ea47549d2c6515`
    für `flows-cerbo-test.json` und
-   `9c5e08f893779635b0734487a5cbd32ce7dfc3863cb1586914be2998a3719170`
+   `00a9a9e54884d7fd085e56b5cbb0ad094227961155bfff8de430834eb5269bac`
    für `flows-ess-shadow.json`. Der Build erzeugt beide separaten Artefakte; zum
    Cerbo übertragen wird hier ausschließlich `flows-ess-shadow.json`.
 2. Den abgesicherten lokalen Node-RED-Editor anmelden. **Import → select a file**
@@ -213,9 +213,9 @@ Nachricht ab. Bei einem HA-Neustart auf die nächste periodische Publikation war
 
 ## 5. Lokale Werte und Credentials konfigurieren
 
-1. Nur im Function-Node `LOCAL CONFIG: non-secret site limits` die sechs
-   `null`-Werte im Objekt `local` durch geprüfte, **nicht geheime** Anlagenwerte
-   ersetzen. Die anderen Function-Nodes und Produktregeln bleiben unverändert.
+1. Im Function-Node `LOCAL CONFIG: non-secret site limits` das Objekt `local`
+   mit den sechs geprüften Anlagenwerten und den gewünschten Preisgrenzen
+   ausfüllen. Die Preisgrenzen verwenden EUR/kWh mit Dezimalpunkt.
 
    | Lokaler Wert | Bedeutung und gültige Form |
    | --- | --- |
@@ -224,6 +224,9 @@ Nachricht ab. Bei einem HA-Neustart auf die nächste periodische Publikation war
    | `GRID_CONNECTION_LIMIT_KW` | Geprüfte Gesamtanschlussgrenze in kW, positiv. |
    | `GRID_RESERVE_KW` | Konservative Gesamtreserve für Hauslast/weitere Verbraucher in kW; mindestens `0`, kleiner als die Gesamtgrenze. |
    | `GRID_PHASE_LIMIT_A` | Array der drei realen Phasengrenzen `[L1, L2, L3]` in A, alle positiv. |
+   | `EV_MAX_PRICE_EUR_PER_KWH` | Einstellbare Tesla-Preisgrenze, Vorgabe 0,30 EUR/kWh. |
+   | `HOUSE_BATTERY_TARGET_MIN_SOC` | Ziel für die Mindest-SoC-Vorschau, Vorgabe 80 %. |
+   | `HOUSE_BATTERY_MAX_PRICE_EUR_PER_KWH` | Separate Preisgrenze für den Hausakku in EUR/kWh. `null` lässt die Vorschau auf die Eingabe warten. |
    | `GRID_PHASE_RESERVE_A` | Array der drei konservativen Reserven `[L1, L2, L3]` in A; je mindestens `0` und kleiner als die zugehörige Grenze. |
 
    Gesamt- und Phasenlimit begrenzen den Plan gemeinsam. Ohne ausreichenden
@@ -247,7 +250,7 @@ Nachricht ab. Bei einem HA-Neustart auf die nächste periodische Publikation war
    ausschließlich im Credential-Bereich speichern. LWT und Close-Nachricht auf
    `ess_control/cerbo/availability`, `offline`, QoS 1, retained beibehalten.
 4. Vor Deployment den neuen Tab kontrollieren: alle 13 Servicefelder gewählt,
-   sechs Werte geprüft, Credentials lokal gespeichert, keine zusätzlichen Nodes
+   Standortwerte und Preisgrenzen geprüft, Credentials lokal gespeichert, keine zusätzlichen Nodes
    oder Leitungen. Er enthält null Victron-Ausgänge, null MQTT-Eingänge, keinerlei
    Hardware-Writer oder Command-Topic. Einen lokal konfigurierten Export mit
    Servicekennungen nicht veröffentlichen; Credentials und private Backups bleiben
@@ -427,7 +430,8 @@ Weder elektrische Grenzen, Quellsemantik, effektive Broker-ACLs noch tatsächlic
 Runtime-/Speicherlast sind damit am Gerät abgenommen.
 
 Jeder Zyklus verwendet ausschließlich Netzenergie bis einschließlich
-0,30 EUR/kWh. Der billigste passende Preis wird zuerst gewählt, gleiche Preise
+des konfigurierten Tesla-Preislimits, dessen Vorgabe 0,30 EUR/kWh beträgt.
+Der billigste passende Preis wird zuerst gewählt, gleiche Preise
 nach frühestem Start; die Darstellung ist zeitlich sortiert. Der letzte Zyklus
 kann verkürzt sein. Geplante PV-, Batterie- und Batterieexportenergie bleiben
 0 kWh, die ESS-Aktion `ESS_NORMAL`; `forecast_quality: unavailable` bedeutet
@@ -495,7 +499,7 @@ Vor der Unterschrift beide Erhaltungsnachweise abschließen:
 | Alle 13 lokalen Eingänge plausibel und aktuell, Pflichttelemetrie höchstens 30 s alt; Ausfall ergibt `PLAN_INVALID`. | __________ |
 | Tibber aktuell (höchstens 600 s) und lückenlos bis zur 07:00-Werktagsdeadline; fehlende Abdeckung ergibt `PLAN_INVALID`. | __________ |
 | 10-kWh-Periodenziel: beobachtete gelieferte Energie plus vollständiger Plan deckt das Ziel ohne Doppelzählung; Teilplan/Unmöglichkeit und `missing_kwh` sind erklärt. | __________ |
-| Alle Zyklen höchstens 0,30 EUR/kWh, ganzzahlig mindestens 6 A und innerhalb Gesamt-/Phasengrenzen; kein teurer Fallback. | __________ |
+| Alle EV-Zyklen höchstens zum konfigurierten Preislimit, ganzzahlig mindestens 6 A und innerhalb Gesamt-/Phasengrenzen; kein teurer Fallback. | __________ |
 | HA zeigt aktuellen Status und alle zukünftigen Zyklen mit Start, Ende, Preis, Strom und kWh; nach Neustart periodische Wiederkehr, nach Ausfall Ablauf. HA bleibt reine Anzeige. | __________ |
 | Neuer Tibber-Token nur im lokalen HTTP-Credential, MQTT-Credentials nur lokal; keine Geheimnisse, Home-/Service-IDs oder Rohfehler in Debug/MQTT. Adminzugang authentifiziert und nicht öffentlich. | __________ |
 | Null Hardware-Writer, null Victron-Ausgänge, null MQTT-Eingänge/Command-Topics im Shadow-Tab; Cerbo publish-only und HA/Monitoring subscribe-only. | __________ |

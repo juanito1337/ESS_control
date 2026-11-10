@@ -45,6 +45,52 @@ function priceSchedule(intervalMinutes, totals) {
   })), coverageEndMs: NOW + (totals.length - 1) * cadence };
 }
 
+const houseInput = {
+  config: { targetMinSoc: 80, maxPriceEurPerKwh: 0 },
+  soc: { value: 56.4, observedAtMs: NOW - 5000 },
+  minSoc: { value: 24, observedAtMs: NOW - 1000 },
+  maxTelemetryAgeSeconds: 30,
+};
+
+test('house proposal uses independently fresh SoC and first contiguous published cheap window', () => {
+  const status = buildStatusPayload({ ...input, telemetry: null, maxPriceAgeSeconds: 90,
+    evMaxPriceEurPerKwh: 0.21, houseBattery: houseInput,
+    plan: { ...plan, status: 'PLAN_INVALID', reason: 'SESSION_RESTART_UNCERTAIN' },
+    tariff: { ...priceSchedule(15, [0.3, 0.15, -0.08, 0, 0.1, -0.2]),
+      currentPrice: 0.15, ok: false, code: 'PRICE_HORIZON_INCOMPLETE' } });
+  assert.equal(status.ev_max_price_eur_per_kwh, 0.21);
+  assert.deepEqual(status.house_battery_preview, {
+    state: 'PLANNED', battery_soc: 56.4, baseline_min_soc: 24, target_min_soc: 80,
+    max_price_eur_per_kwh: 0, start: '2026-11-01T12:15:00.000Z',
+    end: '2026-11-01T12:45:00.000Z', valid_until: '2026-11-01T12:00:25.000Z',
+  });
+});
+
+test('house proposal has explicit no-action reasons and expires at source boundaries', () => {
+  const project = (overrides = {}, house = houseInput) => buildStatusPayload({
+    ...input, maxPriceAgeSeconds: 90,
+    tariff: { ...priceSchedule(15, [0.12, 0, -0.01]), currentPrice: 0 },
+    ...overrides, houseBattery: house,
+  }).house_battery_preview;
+  assert.equal(project().start, '2026-11-01T12:00:00.000Z');
+  assert.equal(project().end, '2026-11-01T12:30:00.000Z');
+  assert.equal(project({}, { ...houseInput, config: { ...houseInput.config, maxPriceEurPerKwh: null } }).state, 'CONFIG_REQUIRED');
+  assert.equal(project({}, { ...houseInput, config: { ...houseInput.config, targetMinSoc: '80' } }).state, 'CONFIG_INVALID');
+  assert.equal(project({}, { ...houseInput, soc: { value: 80, observedAtMs: NOW } }).state, 'TARGET_ALREADY_MET');
+  assert.equal(project({}, { ...houseInput, minSoc: { value: 80, observedAtMs: NOW } }).state, 'MIN_SOC_ALREADY_AT_TARGET');
+  for (const observedAtMs of [NOW - 30_000, NOW + 1]) {
+    assert.equal(project({}, { ...houseInput, soc: { value: 55, observedAtMs } }).state, 'BATTERY_DATA_UNAVAILABLE');
+  }
+  assert.equal(project({ tariff: { ...tariff, currentOk: false } }).state, 'TARIFF_UNAVAILABLE');
+  assert.equal(project({}, { ...houseInput, config: { ...houseInput.config, maxPriceEurPerKwh: -0.02 } }).state, 'NO_CHEAP_WINDOW');
+  const almostBoundary = NOW + 900_000 - 1000;
+  const near = project({ nowMs: almostBoundary, tariff: {
+    ...priceSchedule(15, [0.12, 0, -0.01]), currentPrice: 0, fetchedAtMs: almostBoundary - 1000,
+  } }, { ...houseInput, soc: { value: 55, observedAtMs: almostBoundary },
+    minSoc: { value: 24, observedAtMs: almostBoundary } });
+  assert.equal(near.valid_until, '2026-11-01T12:15:00.000Z');
+});
+
 test('horizon starts at the current interval end and preserves all signed prices when planning is invalid', () => {
   const status = buildStatusPayload({ ...input, nowMs: NOW + 1, maxPriceAgeSeconds: 90,
     plan: { ...plan, status: 'PLAN_INVALID' },
@@ -199,6 +245,7 @@ test('status and plan recursively exclude secrets and service identifiers', () =
     'ev_connected', 'ev_state', 'ev_mode', 'ev_power_kw', 'ev_current_a', 'ev_session_energy_kwh',
     'battery_soc', 'min_soc', 'current_price_eur_per_kwh', 'next_start', 'next_end',
     'target_kwh', 'missing_kwh', 'telemetry_age_s', 'price_age_s', 'price_horizon',
+    'ev_max_price_eur_per_kwh', 'house_battery_preview',
   ].sort());
 });
 
@@ -227,7 +274,9 @@ test('status projects typed telemetry with ISO times and independently derived a
     ev_current_a: 10.123, ev_session_energy_kwh: 8.275, battery_soc: 74.123, min_soc: 20,
     current_price_eur_per_kwh: 0.123457, next_start: '2026-11-01T12:00:00.000Z',
     next_end: '2026-11-01T12:15:00.000Z', target_kwh: 10, missing_kwh: 0,
-    telemetry_age_s: 1.25, price_age_s: 2.5, price_horizon: null,
+    telemetry_age_s: 1.25, price_age_s: 2.5, price_horizon: null, ev_max_price_eur_per_kwh: null,
+    house_battery_preview: { state: 'CONFIG_REQUIRED', battery_soc: null, baseline_min_soc: null,
+      target_min_soc: null, max_price_eur_per_kwh: null, start: null, end: null, valid_until: null },
   });
 });
 

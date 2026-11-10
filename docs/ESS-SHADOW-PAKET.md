@@ -2,7 +2,9 @@
 
 Der Shadow-Flow schlägt Ladeintervalle für die Wallbox vor. In Home Assistant
 zeigt **Preise & Ladeplan** je Tibber-Zeitfenster den Preis und die zeitlich
-passende Ladeempfehlung. Tatsächliche Ladevorgänge stehen im **Verlauf**.
+passende Ladeempfehlung. Die Karte **Hausakku** zeigt
+die geplante Anhebung und den Rücksetzzeitpunkt. Tatsächliche Ladevorgänge
+stehen im **Verlauf**.
 Die Wallbox und das ESS laufen während der Beobachtung mit ihren bestehenden
 Reglern.
 
@@ -10,7 +12,7 @@ Reglern.
 
 1. Den aktiven Shadow-Tab und die gesamte Node-RED-Konfiguration samt
    Credentials privat sichern. Beide Session-Dateien und vorhandene
-   Recovery-Audits erhalten. Aktuelle Dienste und die sechs Werte im Block
+   Recovery-Audits erhalten. Aktuelle Dienste und die Werte im Block
    **LOCAL CONFIG** dokumentieren.
 2. **Bei passendem installierten Graphen** aktualisieren wir die Shadow-Nodes
    gezielt. Die vorhandenen Dienstbindungen sowie die HTTP- und MQTT-Nodes
@@ -27,7 +29,7 @@ Reglern.
 
    Das Werkzeug kopiert 13 eindeutige Victron-Dienstzuordnungen in den
    ausgelieferten Graphen. Den privaten Export und die private Ausgabe lokal
-   behalten. Die sechs Standortwerte, der Tibber-Bearer-Token und die
+   behalten. Standortwerte, Preisgrenzen, Tibber-Bearer-Token und die
    MQTT-Verbindung sind getrennt zu prüfen und bei einem neuen Node lokal
    einzutragen. Bei fehlender oder widersprüchlicher Zuordnung stoppt das
    Werkzeug. Für einen Erstimport ist `Node-RED/flows-ess-shadow.json` die
@@ -66,6 +68,15 @@ Im Function-Node **LOCAL CONFIG: non-secret site limits** nur das Objekt
 | `GRID_PHASE_LIMIT_A` | Drei zulässige Phasenströme in A |
 | `GRID_PHASE_RESERVE_A` | Drei freigehaltene Phasenströme in A |
 
+Im selben Block legst du die Preisgrenzen unabhängig voneinander fest.
+Die Eingabe verwendet EUR/kWh und einen Dezimalpunkt.
+
+| Feld | Eingabe |
+| --- | --- |
+| `EV_MAX_PRICE_EUR_PER_KWH` | Tesla-Preisgrenze. `0.30` entspricht 30 ct/kWh. |
+| `HOUSE_BATTERY_TARGET_MIN_SOC` | Ziel für den angehobenen Mindest-SoC. Vorgabe `80` Prozent. |
+| `HOUSE_BATTERY_MAX_PRICE_EUR_PER_KWH` | Hausakku-Preisgrenze. Bei `null` wartet die Vorschau auf deine Eingabe. |
+
 Den vorhandenen Tibber-Token im **Tibber HTTPS**-Node in das lokale
 Bearer-Tokenfeld eintragen. Beide MQTT-Ausgänge nutzen denselben lokalen
 Broker. Zugangsdaten im lokalen Broker-Dialog eintragen und die
@@ -94,8 +105,13 @@ vorhandenen Topics mit seiner MQTT-Integration.
 - Ein übereinstimmender, frischer Plan markiert seine vorgesehenen
   Ladezeiten und die Leistung. Bei einem Teilplan steht die offene Menge
   dabei. Der Plan verwendet derzeit 10 kWh bis zur nächsten Werktagsfrist
-  um 07:00 Uhr, maximal 0,30 EUR/kWh und maximal 11 kW innerhalb der
-  konfigurierten Anschlussgrenzen.
+  um 07:00 Uhr, die eingestellte Tesla-Preisgrenze und maximal 11 kW
+  innerhalb der konfigurierten Anschlussgrenzen.
+- Der Hausakku-Vorschlag nimmt das erste zusammenhängende günstige Fenster.
+  Er sieht die Rückkehr zum beobachteten Mindest-SoC vor, sobald der Tarif
+  die Grenze übersteigt oder die veröffentlichten Preise enden.
+  Die Hausakku- und Tesla-Vorschläge werden unabhängig berechnet. Die
+  tatsächliche Ladeleistung ergibt sich im ESS-Betrieb.
 - Bei `PRICE_GRAPHQL_UNAUTHORIZED` den lokalen Tibber-Bearer-Token prüfen.
   Den Token und rohe HTTP-Antworten privat lassen.
 - Die Geräteabnahme erfolgt zusammen am Cerbo. Das Paket wurde lokal mit

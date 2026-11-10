@@ -3,7 +3,9 @@
 Native Anzeige für **Home Assistant 2026.11**, Zeitzone **Europe/Berlin**.
 Die Hauptansicht zeigt Überblick, Ladeplanung, 24-h-Istverlauf und Diagnose.
 Die Ansicht **Preise & Ladeplan** zeigt veröffentlichte Tibber-Preise
-und die dazu passenden Ladeempfehlungen für heute und morgen. Die Anzeige verwendet native Home-Assistant-Karten. Shadow schlägt
+und die dazu passenden Ladeempfehlungen für heute und morgen. Der Hausakku
+hat eine eigene Mindest-SoC-Vorschau mit Preisgrenze, Anhebung und Rückkehr
+zum eingestellten Mindest-SoC. Die Anzeige verwendet native Home-Assistant-Karten. Shadow schlägt
 Ladeintervalle vor und die bestehenden Regler steuern die Anlage.
 
 ## Einmalig einrichten – gemeinsam beaufsichtigt

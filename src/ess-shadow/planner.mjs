@@ -138,7 +138,7 @@ export function buildShadowPlan(input) {
   if (currentA < PRODUCT_RULES.minCurrentA) return finish('PLAN_INFEASIBLE', 'INSUFFICIENT_HEADROOM');
   const powerKw = currentA * wattsPerAmpere / 1000;
   const planningNowMs = Math.ceil(nowMs / MINUTE_MS) * MINUTE_MS;
-  const candidates = tariff.intervals.filter(slot => slot.totalEurPerKwh <= PRODUCT_RULES.maxPriceEurPerKwh)
+  const candidates = tariff.intervals.filter(slot => slot.totalEurPerKwh <= local.evMaxPriceEurPerKwh)
     .map(slot => ({ ...slot, startMs: Math.max(slot.startMs, planningNowMs),
       endMs: Math.min(slot.endMs, window.deadlineMs) }))
     .filter(slot => slot.startMs < slot.endMs)

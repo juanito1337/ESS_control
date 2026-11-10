@@ -98,6 +98,16 @@ test('all plans keep ESS normal and assign no PV, battery or export energy', () 
   }
 });
 
+test('the independently configured EV price cap changes selected slots', () => {
+  const strict = buildShadowPlan(scenario({ config: { evMaxPriceEurPerKwh: 0.10 } }));
+  assert.equal(strict.status, 'PLAN_PARTIAL');
+  assert.deepEqual(strict.cycles.map(item => item.priceEurPerKwh), [0.10]);
+  const negative = buildShadowPlan(scenario({ prices: [0, -0.01, 0.02],
+    config: { evMaxPriceEurPerKwh: -0.01 } }));
+  assert.deepEqual(negative.cycles.map(item => item.priceEurPerKwh), [-0.01]);
+  assert.ok(validateShadowConfig({ ...site, evMaxPriceEurPerKwh: '0.30' }).errors.includes('EV_PRICE_LIMIT_INVALID'));
+});
+
 test('the literal price cap includes 0.30 and excludes 0.300001', () => {
   const plan = buildShadowPlan(scenario({ prices: [0.300001, 0.30, 0.4] }));
   assert.equal(plan.status, 'PLAN_PARTIAL');

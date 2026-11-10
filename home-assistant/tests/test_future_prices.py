@@ -28,6 +28,16 @@ def joined_fixture(now=NOW):
     return attrs, states
 
 
+def house_fixture(now=NOW):
+    status = fixture(now)
+    status.update(reason='SESSION_LEDGER_INVALID', ev_max_price_eur_per_kwh=0.3,
+                  house_battery_preview=dict(state='PLANNED', battery_soc=52.5, baseline_min_soc=20,
+                                             target_min_soc=80, max_price_eur_per_kwh=0.18,
+                                             start='2026-11-07T23:00:00Z', end='2026-11-07T23:30:00Z',
+                                             valid_until=iso(now + timedelta(seconds=10))))
+    return status
+
+
 class FuturePricesTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -37,6 +47,7 @@ class FuturePricesTests(unittest.TestCase):
                      for card in section['cards'] if card['type'] == 'markdown'}
 
     def render(self, title, status, *, now=NOW, state=None):
+        self.assertIn(title, self.cards)
         return render_template(self.cards[title]['content'], attributes={STATUS: status},
                                states={STATUS: status['observed_at'] if state is None else state},
                                now=now).strip()
@@ -49,9 +60,96 @@ class FuturePricesTests(unittest.TestCase):
     def test_native_price_view_subscribes_to_price_and_plan(self):
         self.assertEqual(self.view.get('title'), 'Preise & Ladeplan')
         self.assertEqual(self.view.get('type'), 'sections')
-        self.assertEqual(set(self.cards), {'Planstatus', 'Heute', 'Morgen'})
-        for card in self.cards.values():
-            self.assertEqual(card['entity_id'], [STATUS, PLAN])
+        self.assertEqual(set(self.cards), {'Planstatus', 'Hausakku', 'Heute', 'Morgen'})
+        self.assertEqual(self.cards['Hausakku']['entity_id'], [STATUS])
+        for title in ('Planstatus', 'Heute', 'Morgen'):
+            self.assertEqual(self.cards[title]['entity_id'], [STATUS, PLAN])
+        summary, house, today, tomorrow = self.view['sections']
+        self.assertEqual([section['cards'][0]['title'] for section in (summary, house, today, tomorrow)],
+                         ['Planstatus', 'Hausakku', 'Heute', 'Morgen'])
+        self.assertTrue(all(section.get('column_span', 1) == 1 for section in (summary, house)))
+        self.assertTrue(all(section.get('column_span') == 2 for section in (today, tomorrow)))
+
+    def test_house_proposal_renders_with_ev_ledger_blocked_and_no_ev_plan(self):
+        status = house_fixture()
+        house = self.render('Hausakku', status)
+        for text in ('Ist-SoC: 52.5 %', 'Eingestellter Mindest-SoC: 20 %', 'Ziel-Mindest-SoC: 80 %',
+                     'Hausakku-Preisgrenze: 0.18 EUR/kWh',
+                     'Auf 80 % anheben:** 08.11.2026 00:00 +0100',
+                     'Auf 20 % zurücksetzen:** 08.11.2026 00:30 +0100'):
+            self.assertIn(text, house)
+        self.assertNotIn('kWh', house.replace('EUR/kWh', ''))
+        self.assertIn('0.850000 | Plan nicht verfügbar', self.render('Morgen', status))
+
+    def test_house_active_proposal_and_return_use_berlin_dates(self):
+        now = datetime.fromisoformat('2026-10-25T00:15:00+00:00')
+        status = house_fixture(now)
+        status['house_battery_preview'].update(start='2026-10-25T00:15:00Z', end='2026-10-25T01:15:00Z')
+        house = self.render('Hausakku', status, now=now - timedelta(seconds=1),
+                            state=iso(now - timedelta(seconds=2)))
+        self.assertNotIn('Auf 80 % anheben', house)
+        house = self.render('Hausakku', status, now=now)
+        self.assertIn('Auf 80 % anheben:** ab jetzt', house)
+        self.assertIn('Auf 20 % zurücksetzen:** 25.10.2026 02:15 +0100', house)
+        status['observed_at'] = iso(now - timedelta(seconds=2))
+        house = self.render('Hausakku', status, now=now - timedelta(seconds=1))
+        self.assertIn('Auf 80 % anheben:** 25.10.2026 02:15 +0200', house)
+
+    def test_house_inactive_states_have_scoped_explanations(self):
+        for state, changes, phrase in [
+            ('CONFIG_REQUIRED', {'max_price_eur_per_kwh': None}, 'Hausakku-Preisgrenze fehlt'),
+            ('CONFIG_INVALID', {'target_min_soc': None}, 'Hausakku-Konfiguration ungültig'),
+            ('BATTERY_DATA_UNAVAILABLE', {'battery_soc': None}, 'Hausakku-Messwerte fehlen oder sind veraltet'),
+            ('TARIFF_UNAVAILABLE', {}, 'Tarifdaten für die Hausakku-Vorschau fehlen oder sind veraltet'),
+            ('TARGET_ALREADY_MET', {'battery_soc': 81}, 'Ist-SoC hat das Ziel bereits erreicht'),
+            ('MIN_SOC_ALREADY_AT_TARGET', {'baseline_min_soc': 80}, 'Eingestellter Mindest-SoC liegt bereits auf Zielniveau oder höher'),
+            ('NO_CHEAP_WINDOW', {}, 'Kein veröffentlichtes Tarifintervall innerhalb der Hausakku-Preisgrenze'),
+        ]:
+            with self.subTest(state=state):
+                status = house_fixture()
+                preview = status['house_battery_preview']
+                preview.update(state=state, start=None, end=None, **changes)
+                if state in ['CONFIG_REQUIRED', 'CONFIG_INVALID', 'BATTERY_DATA_UNAVAILABLE', 'TARIFF_UNAVAILABLE']:
+                    preview['valid_until'] = None
+                house = self.render('Hausakku', status)
+                self.assertIn(phrase, house)
+                self.assertNotIn('anheben', house)
+                self.assertNotIn('zurücksetzen', house)
+
+    def test_house_legacy_status_and_expired_or_malformed_preview_hide_actions(self):
+        self.assertIn('vom Shadow-Flow noch nicht geliefert', self.render('Hausakku', fixture()))
+        stale = house_fixture()
+        stale['observed_at'] = iso(NOW - timedelta(seconds=31))
+        self.assertIn('Status unbekannt oder veraltet', self.render('Hausakku', stale))
+        self.assertIn('Status unbekannt oder veraltet',
+                      self.render('Hausakku', house_fixture(), state='unavailable'))
+        for key, value in [('state', ['PLANNED']), ('state', 'unexpected'),
+                           ('battery_soc', True), ('baseline_min_soc', 101), ('target_min_soc', 15),
+                           ('max_price_eur_per_kwh', float('inf')), ('start', '2026-11-07T23:00:00'),
+                           ('end', iso(NOW)), ('end', '2026-11-07T23:00:00Z'),
+                           ('valid_until', None), ('valid_until', iso(NOW))]:
+            with self.subTest(key=key, value=value):
+                status = house_fixture()
+                status['house_battery_preview'][key] = value
+                house = self.render('Hausakku', status)
+                self.assertIn('Vorschau ungültig oder abgelaufen', house)
+                self.assertNotIn('anheben', house)
+                self.assertNotIn('zurücksetzen', house)
+        for state in ('TARGET_ALREADY_MET', 'MIN_SOC_ALREADY_AT_TARGET', 'NO_CHEAP_WINDOW'):
+            with self.subTest(expired_state=state):
+                status = house_fixture()
+                status['house_battery_preview'].update(state=state, start=None, end=None, valid_until=iso(NOW))
+                self.assertIn('Vorschau ungültig oder abgelaufen', self.render('Hausakku', status))
+
+    def test_ev_summary_displays_only_finite_numeric_caps_from_fresh_status(self):
+        for cap in (0.3, 0, -0.04):
+            status = dict(fixture(), ev_max_price_eur_per_kwh=cap)
+            self.assertIn(f'EV-Preisgrenze: {cap} EUR/kWh', self.render('Planstatus', status))
+            self.assertNotIn('EV-Preisgrenze', self.render('Planstatus', status, now=NOW + timedelta(seconds=31)))
+        self.assertNotIn('EV-Preisgrenze', self.render('Planstatus', fixture()))
+        for cap in (None, False, '0.3', float('nan')):
+            status = dict(fixture(), ev_max_price_eur_per_kwh=cap)
+            self.assertNotIn('EV-Preisgrenze', self.render('Planstatus', status))
 
     def test_published_totals_use_berlin_day_even_if_plan_is_invalid(self):
         status = fixture()

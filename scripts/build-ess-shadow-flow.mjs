@@ -26,7 +26,9 @@ const dependencies = {
   telemetry: 'const { validateShadowConfig } = config;',
   'time-grid': 'const { PRODUCT_RULES } = config;',
   tariff: '', 'session-ledger': '',
-  'session-observer': 'const { advanceSessionRecord, createSessionRecord } = sessionLedger;', 'mqtt-payload': '',
+  'session-observer': 'const { advanceSessionRecord, createSessionRecord } = sessionLedger;',
+  'house-battery-plan': '',
+  'mqtt-payload': 'const { buildHouseBatteryPreview } = houseBatteryPlan;',
   'session-recovery': 'const { validateShadowConfig } = config;\nconst { normalizeTelemetry } = telemetry;\n' +
     'const { nextMobilityWindow } = timeGrid;\nconst { encodeSessionRecord, decodeSessionSlot, selectLatestSessionSlot, nextSessionSlot } = sessionLedger;\n' +
     'const { createSessionObserver } = sessionObserver;',
@@ -52,6 +54,9 @@ const local = {
   GRID_RESERVE_KW: null,
   GRID_PHASE_LIMIT_A: null,
   GRID_PHASE_RESERVE_A: null,
+  EV_MAX_PRICE_EUR_PER_KWH: 0.30,
+  HOUSE_BATTERY_TARGET_MIN_SOC: 80,
+  HOUSE_BATTERY_MAX_PRICE_EUR_PER_KWH: null,
 };
 `;
 
@@ -71,7 +76,12 @@ rt.config = config.validateShadowConfig({
   evPhases: local.EV_PHASES, evPhaseIndexes: local.EV_PHASE_INDEXES,
   gridConnectionLimitKw: local.GRID_CONNECTION_LIMIT_KW, gridReserveKw: local.GRID_RESERVE_KW,
   gridPhaseLimitA: local.GRID_PHASE_LIMIT_A, gridPhaseReserveA: local.GRID_PHASE_RESERVE_A,
+  evMaxPriceEurPerKwh: local.EV_MAX_PRICE_EUR_PER_KWH,
 });
+rt.houseBatteryConfig = {
+  targetMinSoc: local.HOUSE_BATTERY_TARGET_MIN_SOC,
+  maxPriceEurPerKwh: local.HOUSE_BATTERY_MAX_PRICE_EUR_PER_KWH,
+};
 flow.set('essShadow', rt);
 if (['BOOT', 'TICK', 'PLAN_TICK', 'POLL'].includes(msg.topic)) return { event: { type: msg.topic } };
 if (msg.topic !== 'SAMPLE' || !${JSON.stringify(inputs.map(([key]) => key))}.includes(msg.key)) return null;
@@ -232,7 +242,10 @@ if (prices) {
     currentPrice: currentOk ? prices.currentPrice : null,
     ok: prices.ok && code === 'OK' };
 }
-const plan = planner.buildShadowPlan({ nowMs, config: rt.config.config, window,
+const evMaxPriceEurPerKwh = rt.config.errors.includes('EV_PRICE_LIMIT_INVALID')
+  ? null : rt.config.config.evMaxPriceEurPerKwh;
+const plan = planner.buildShadowPlan({ nowMs,
+  config: { ...rt.config.config, evMaxPriceEurPerKwh }, window,
   telemetry: snapshot, tariff: prices, session: rt.ledger.ready && !rt.io && !rt.sessionPending &&
     !flow.get('essShadowWriteFence') && !shadowRecoveryBusy() ? rt.ledger.record : null });
 // Storage uncertainty dominates other invalid input: never display a usable candidate.
@@ -243,7 +256,10 @@ if (!rt.ledger.ready || rt.io || rt.sessionPending || flow.get('essShadowWriteFe
   plan.planId = planner.computePlanId(plan);
 }
 rt.view = { nowMs, plan, telemetry: snapshot, tariff: displayPrices,
-  maxPriceAgeSeconds: rt.config.config.maxPriceAgeSeconds };
+  maxPriceAgeSeconds: rt.config.config.maxPriceAgeSeconds,
+  evMaxPriceEurPerKwh,
+  houseBattery: { config: rt.houseBatteryConfig, soc: rt.samples.soc, minSoc: rt.samples.minSoc,
+    maxTelemetryAgeSeconds: rt.config.config.maxTelemetryAgeSeconds } };
 const changed = rt.lastPlanId !== plan.planId;
 // Renew one status-tick ahead of the deadline the consumer actually received.
 // The newly computed validity is not evidence that the published plan renewed.
@@ -416,7 +432,7 @@ export function buildEssShadowFlow() {
   add('shadow-ledger-readback', 'file in', 'Read closed file byte-for-byte', [['shadow-ledger-verify']], reader);
   fn('shadow-ledger-verify', 'Accept only correlated exact readback', embed('session-ledger') + writeFenceHelpers + verifyAdapter,
     [['shadow-planner']]);
-  fn('shadow-publish', 'Task-5 projection / exact topic allowlist', embed('mqtt-payload') + publishAdapter,
+  fn('shadow-publish', 'Task-5 projection / exact topic allowlist', embed('house-battery-plan', 'mqtt-payload') + publishAdapter,
     [['shadow-mqtt-runtime'], ['shadow-mqtt-retained'], ['shadow-debug']]);
   const mqtt = { topic: '', qos: '1', respTopic: '', contentType: '', userProps: '', correl: '', expiry: '', broker: 'shadow-mqtt-broker' };
   add('shadow-mqtt-runtime', 'mqtt out', 'Status / plan / events (non-retained)', [], { ...mqtt, retain: 'false' });

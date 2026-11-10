@@ -10,6 +10,78 @@
 {{- local.strftime(' %z') -}}
 {%- endmacro %}
 
+{% macro house_battery(status_ok, status_attrs, clock) -%}
+{% set messages = {
+ 'CONFIG_REQUIRED': 'Hausakku-Preisgrenze fehlt. In LOCAL CONFIG eintragen.',
+ 'CONFIG_INVALID': 'Hausakku-Konfiguration ungültig.',
+ 'BATTERY_DATA_UNAVAILABLE': 'Hausakku-Messwerte fehlen oder sind veraltet.',
+ 'TARIFF_UNAVAILABLE': 'Tarifdaten für die Hausakku-Vorschau fehlen oder sind veraltet.',
+ 'TARGET_ALREADY_MET': 'Ist-SoC hat das Ziel bereits erreicht.',
+ 'MIN_SOC_ALREADY_AT_TARGET': 'Eingestellter Mindest-SoC liegt bereits auf Zielniveau oder höher.',
+ 'NO_CHEAP_WINDOW': 'Kein veröffentlichtes Tarifintervall innerhalb der Hausakku-Preisgrenze.',
+ 'PLANNED': 'Vorschlag für den Mindest-SoC' } %}
+{% set fields = [
+ ('battery_soc', 'Ist-SoC', '%'), ('baseline_min_soc', 'Eingestellter Mindest-SoC', '%'),
+ ('target_min_soc', 'Ziel-Mindest-SoC', '%'), ('max_price_eur_per_kwh', 'Hausakku-Preisgrenze', 'EUR/kWh') ] %}
+{% if not status_ok %}
+Status unbekannt oder veraltet. Hausakku-Vorschau nicht verfügbar.
+{% elif 'house_battery_preview' not in status_attrs %}
+Hausakku-Vorschau wird vom Shadow-Flow noch nicht geliefert.
+{% else %}
+{% set preview = status_attrs.house_battery_preview %}
+{% set state = preview.get('state') if preview is mapping else none %}
+{% set computed = state in ['PLANNED', 'TARGET_ALREADY_MET', 'MIN_SOC_ALREADY_AT_TARGET', 'NO_CHEAP_WINDOW'] %}
+{% set check = namespace(ok=state is string and state in messages, times={}) %}
+{% if check.ok %}
+{% for key, label, unit in fields %}
+{% set value = preview.get(key) %}
+{% if key not in preview or (value is none and computed) or
+ (value is not none and (value is not number or value is boolean or not is_number(value)
+ or (unit == '%' and not 0 <= value <= 100))) %}
+{% set check.ok = false %}
+{% endif %}
+{% endfor %}
+{% for key in ['start', 'end', 'valid_until'] %}
+{% set value = preview.get(key) %}
+{% set parsed = as_datetime(value, none) if value is string else none %}
+{% set timestamp = as_timestamp(parsed) if parsed is not none and parsed.utcoffset() == timedelta(0) else none %}
+{% if key not in preview or (value is not none and timestamp is none) %}
+{% set check.ok = false %}
+{% endif %}
+{% set check.times = dict(check.times, **{key: timestamp}) %}
+{% endfor %}
+{% endif %}
+{% if check.ok %}
+{% set t = check.times %}
+{% if computed and (t.valid_until is none or t.valid_until <= clock) %}
+{% set check.ok = false %}
+{% elif state == 'PLANNED' %}
+{% set check.ok = t.start is not none and t.end is not none and t.end > [t.start, clock] | max
+ and preview.target_min_soc > [preview.battery_soc, preview.baseline_min_soc] | max %}
+{% else %}
+{% set check.ok = t.start is none and t.end is none %}
+{% endif %}
+{% endif %}
+{% if not check.ok %}
+Hausakku-Vorschau ungültig oder abgelaufen.
+{% else %}
+{% if state == 'PLANNED' %}
+**{{ messages[state] }}**
+
+**Auf {{ preview.target_min_soc }} % anheben:** {{ berlin_time(t.start, true) if t.start > clock else 'ab jetzt' }}
+
+**Auf {{ preview.baseline_min_soc }} % zurücksetzen:** {{ berlin_time(t.end, true) }}
+{% else %}
+{{ messages[state] }}
+{% endif %}
+
+{% for key, label, unit in fields if preview[key] is not none -%}
+- {{ label }}: {{ preview[key] }} {{ unit }}
+{% endfor %}
+{% endif %}
+{% endif %}
+{%- endmacro %}
+
 {% macro snapshot(view='main', day_offset=0) -%}
 {% set status_entity = 'sensor.ess_shadow_status' %}
 {% set plan_entity = 'sensor.ess_shadow_plan' %}
@@ -68,6 +140,19 @@
 {% set v = state_attr(status_entity, key) %}
 {% set s.data = dict(s.data, **{key: v if key not in ['plan_status', 'reason', 'tariff_reason', 'ev_state', 'ev_mode'] or v is string else none}) %}
 {% endfor %}
+{% set s = s.data %}
+{% set local_now = now() %}
+{% set clock = as_timestamp(local_now) %}
+{% set observed = as_datetime(s.observed_at, none) if s.observed_at is string else none %}
+{% set heartbeat = as_timestamp(observed) if observed is not none and observed.tzinfo is not none else none %}
+{% set elapsed = clock - heartbeat if heartbeat is not none else none %}
+{% set status_ok = s.schema_version == 1 and s.schema_version is not boolean
+ and states(status_entity) == s.observed_at and elapsed is not none and 0 <= elapsed <= 30 %}
+{% set status_state = states[status_entity] %}
+{% set status_attrs = status_state.attributes if status_state is defined and status_state is not none else {} %}
+{% if view == 'house_battery' %}
+{{ house_battery(status_ok, status_attrs, clock) }}
+{% else %}
 {% set p = namespace(data={}) %}
 {% for key in ['schema_version', 'status', 'reason', 'created_at', 'valid_until',
  'plan_id', 'window_id', 'deadline', 'target_kwh', 'delivered_kwh', 'remaining_kwh',
@@ -75,17 +160,10 @@
 {% set v = state_attr(plan_entity, key) %}
 {% set p.data = dict(p.data, **{key: v if key not in ['status', 'reason'] or v is string else none}) %}
 {% endfor %}
-{% set s = s.data %}{% set p = p.data %}
-{% set local_now = now() %}
-{% set clock = as_timestamp(local_now) %}
-{% set observed = as_datetime(s.observed_at, none) if s.observed_at is string else none %}
+{% set p = p.data %}
 {% set created = as_datetime(p.created_at, none) if p.created_at is string else none %}
 {% set until = as_datetime(p.valid_until, none) if p.valid_until is string else none %}
-{% set heartbeat = as_timestamp(observed) if observed is not none and observed.tzinfo is not none else none %}
-{% set elapsed = clock - heartbeat if heartbeat is not none else none %}
 {% set plan_age = clock - as_timestamp(created) if created is not none and created.tzinfo is not none else none %}
-{% set status_ok = s.schema_version == 1 and s.schema_version is not boolean
- and states(status_entity) == s.observed_at and elapsed is not none and 0 <= elapsed <= 30 %}
 {% set telemetry_age = s.telemetry_age_s + elapsed if status_ok
  and s.telemetry_age_s is number and s.telemetry_age_s is not boolean
  and is_number(s.telemetry_age_s) and s.telemetry_age_s >= 0 else none %}
@@ -101,9 +179,7 @@
  and p.status in statuses and states(plan_entity) == p.status
  and plan_age is not none and 0 <= plan_age <= 180 %}
 {% set plan_ok = plan_fresh and until is not none and until.tzinfo is not none and as_timestamp(until) > clock %}
-{% set status_state = states[status_entity] %}
 {% set plan_state = states[plan_entity] %}
-{% set status_attrs = status_state.attributes if status_state is defined and status_state is not none else {} %}
 {% set plan_attrs = plan_state.attributes if plan_state is defined and plan_state is not none else {} %}
 {% set plan_id_ok = p.plan_id is string and p.plan_id is match('^fnv1a-[0-9a-f]{8}\\Z') %}
 {% set identified = plan_id_ok and s.plan_id is string and s.plan_id == p.plan_id %}
@@ -301,6 +377,11 @@ Keine bevorstehenden Ladeintervalle im aktuellen Plan.
 
 <ha-alert alert-type="warning">Veröffentlichter Preishorizont reicht nicht bis zur Planungsfrist. Vorhandene Preise werden angezeigt.</ha-alert>
 {% endif %}
+{% set ev_cap = state_attr(status_entity, 'ev_max_price_eur_per_kwh') %}
+{% if status_ok and ev_cap is number and ev_cap is not boolean and is_number(ev_cap) %}
+
+EV-Preisgrenze: {{ ev_cap }} EUR/kWh
+{% endif %}
 
 Shadow schlägt EV-Ladung vor. Die ESS-Regelung bleibt beim bestehenden Regler.
 {% elif not tariff.ok %}
@@ -352,6 +433,7 @@ Strompreise nicht verfügbar oder veraltet.
 {{ table.rows | join('\n') }}
 {% else %}
 {{ 'Heute keine bevorstehenden Preisintervalle.' if day_offset == 0 else 'Für morgen sind noch keine Preisintervalle veröffentlicht.' }}
+{% endif %}
 {% endif %}
 {% endif %}
 {% endif %}
