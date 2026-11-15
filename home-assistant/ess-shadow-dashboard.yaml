@@ -107,6 +107,51 @@ views:
     max_columns: 2
     sections:
       - type: grid
+        column_span: 2
+        cards:
+          - type: entities
+            title: Ladepreisgrenzen
+            show_header_toggle: false
+            entities:
+              - entity: number.ess_shadow_ev_max_price
+                name: Maximaler Ladepreis Tesla
+              - entity: number.ess_shadow_house_max_price
+                name: Maximaler Ladepreis Hausakku
+          - type: entities
+            title: Tesla-Fallback einstellen
+            show_header_toggle: false
+            entities:
+              - entity: switch.ess_shadow_ev_fallback_enabled
+              - entity: number.ess_shadow_ev_fallback_hours
+                name: Zeit ab Einstecken (h)
+              - entity: number.ess_shadow_ev_fallback_target_soc
+                name: Gewünschter Mindest-SoC (%)
+              - entity: number.ess_shadow_ev_fallback_usable_capacity_kwh
+                name: Nutzbare Tesla-Akkukapazität (kWh, 0 = unbekannt)
+          - type: entities
+            title: Tesla-SoC manuell melden
+            show_header_toggle: false
+            visibility:
+              - condition: state
+                entity: input_number.ess_tesla_soc_manuell
+                state_not: [unknown, unavailable]
+              - condition: state
+                entity: script.ess_tesla_soc_senden
+                state: ['off', 'on']
+            entities:
+              - entity: input_number.ess_tesla_soc_manuell
+                name: Aktueller Ladestand aus der Tesla-App (−1 = leer)
+              - entity: script.ess_tesla_soc_senden
+                name: Ladestand an die Vorschau melden
+                action_name: Messwert senden
+                icon: mdi:battery-arrow-up-outline
+                tap_action:
+                  action: none
+                hold_action:
+                  action: none
+                double_tap_action:
+                  action: none
+      - type: grid
         cards:
           - type: markdown
             title: Planstatus
@@ -131,6 +176,82 @@ views:
             content: |-
               {% from 'ess_shadow.jinja' import snapshot %}
               {{ snapshot('house_battery') | trim }}
+            tap_action:
+              action: none
+            hold_action:
+              action: none
+            double_tap_action:
+              action: none
+      - type: grid
+        column_span: 2
+        cards:
+          - type: markdown
+            title: Tesla-Fallback
+            entity_id:
+              - sensor.ess_shadow_status
+            content: |-
+              {% from 'ess_shadow.jinja' import snapshot %}
+              {{ snapshot('ev_fallback') | trim }}
+            tap_action:
+              action: none
+            hold_action:
+              action: none
+            double_tap_action:
+              action: none
+          - type: markdown
+            title: Wallbox-Test
+            entity_id:
+              - sensor.ess_shadow_status
+            content: |-
+              {% set result = state_attr('sensor.ess_shadow_status', 'wallbox_test_result') %}
+              {% set result = result if result is mapping else {} %}
+              {% set phases = {
+                'STOPPING': 'Stopp wird geprüft', 'RECOVERY': 'Manuelle Prüfung erforderlich',
+                'IDLE': 'Test im Ruhezustand' } %}
+              {% set reasons = {
+                'VEHICLE_STOPPED': 'Fahrzeug oder Wallbox haben den Ladevorgang vorzeitig beendet.',
+                'CHARGING_NOT_CONFIRMED': 'Der Ladestart wurde nicht bestätigt.',
+                'TEST_DURATION_REACHED': 'Vorgesehene Testdauer erreicht.',
+                'USER_STOP': 'Stopp manuell ausgelöst.', 'MANUAL_STOP': 'Stopp manuell ausgelöst.',
+                'PRICE_UNAVAILABLE_OR_TOO_HIGH': 'Strompreis fehlt, ist abgelaufen oder liegt über der Preisgrenze.',
+                'GRID_LIMIT': 'Netz- oder Phasengrenze erreicht.',
+                'WALLBOX_TEST_LIMIT': 'Stromgrenze des Wallbox-Tests erreicht.',
+                'BATTERY_BELOW_MIN_SOC': 'Hausakku liegt unter dem Mindest-SoC.',
+                'LIVE_DISABLED_OR_LIMITS_INVALID': 'Die lokale Testfreigabe oder eine Grenze war ungültig.',
+                'TELEMETRY_UNAVAILABLE': 'Messwerte fehlen oder sind veraltet.',
+                'IO_ERROR': 'Fehler beim Datenaustausch.',
+                'CLOCK_CHANGED': 'Die Uhrzeit des Cerbo hat sich während des Tests geändert.',
+                'TEST_CURRENT_NOT_CONFIRMED': 'Die Wallbox hat den Teststrom nicht bestätigt.',
+                'STOP_NOT_CONFIRMED': 'Der Ladestopp wurde nicht bestätigt.',
+                'RESTORE_NOT_CONFIRMED': 'Die Wallbox hat den ursprünglichen Sollstrom nicht bestätigt.',
+                'RESTORE_LIMIT_CHANGED': 'Der ursprüngliche Sollstrom überschreitet die aktuelle Wallbox-Grenze.',
+                'IDLE_LOST_DURING_RESTORE': 'Der Stillstand war bei der Wiederherstellung nicht mehr bestätigt.',
+                'EXTERNAL_MODE': 'Der Wallbox-Modus wurde außerhalb des Tests geändert.',
+                'EXTERNAL_CURRENT': 'Der Sollstrom wurde außerhalb des Tests geändert.',
+                'EXTERNAL_START': 'Ein Start außerhalb des Tests wurde erkannt.',
+                'EXTERNAL_STOP': 'Ein Stopp außerhalb des Tests wurde erkannt.',
+                'WALLBOX_NOT_MANUAL': 'Die Wallbox war nicht im manuellen Modus.',
+                'WALLBOX_STATUS': 'Die Wallbox meldete einen unerwarteten Zustand.',
+                'VEHICLE_NOT_CONNECTED_AND_STOPPED': 'Das Fahrzeug wurde nicht als verbunden und gestoppt erkannt.',
+                'JOURNAL_INVALID': 'Das Testjournal konnte nicht geprüft werden.',
+                'PENDING_JOURNAL': 'Ein früherer Test steht noch zur Prüfung aus.',
+                'JOURNAL_SAVE_NOT_CONFIRMED': 'Das Speichern des ursprünglichen Sollstroms wurde nicht bestätigt.',
+                'JOURNAL_CLEAR_NOT_CONFIRMED': 'Der Abschluss des Testjournals wurde nicht bestätigt.',
+                'RECOVERY_CONFIRMED': 'Der manuelle Abgleich wurde bestätigt.' } %}
+              {% set phase = result.get('phase') %}
+              {% set reason = result.get('reason') %}
+              {% set raw_time = result.get('observed_at') %}
+              {% set stamp = as_datetime(raw_time, none) if raw_time is string else none %}
+              {% if phase is string and phase in phases and reason is string and reason in reasons
+                and stamp is not none and stamp.utcoffset() == timedelta(0) and stamp <= now() %}
+              **{{ phases[phase] }}**
+
+              {{ reasons[reason] }}
+
+              Ereignis am {{ as_local(stamp).strftime('%d.%m.%Y %H:%M:%S %z') }}.
+              {% else %}
+              Noch kein Wallbox-Testbericht verfügbar.
+              {% endif %}
             tap_action:
               action: none
             hold_action:

@@ -1,10 +1,171 @@
-# Native, read-only display package for the existing HA MQTT integration.
+# Native display and confirmed price settings for the existing HA MQTT integration.
 # Install as a Home Assistant package; it contains no broker/account settings.
 # default_entity_id is an initial suggestion: existing/colliding/user-renamed
 # registry IDs must be checked and mapped in the dashboard after installation.
 # expire_after measures message receipt, not exact source-observation freshness.
 # Strict current-display age checks belong to the dashboard Markdown templates.
 mqtt:
+  number:
+    - name: Maximaler Ladepreis Tesla
+      unique_id: ess_shadow_ev_max_price
+      default_entity_id: number.ess_shadow_ev_max_price
+      icon: mdi:car-electric
+      unit_of_measurement: ct/kWh
+      min: -100
+      max: 200
+      step: 0.1
+      mode: box
+      qos: 1
+      retain: false
+      optimistic: false
+      command_topic: ess_control/cerbo/settings/ev_max_price_ct_per_kwh/set
+      state_topic: ess_control/cerbo/settings/state
+      payload_reset: 'None'
+      value_template: >-
+        {% set p = value_json if value_json is defined and value_json is mapping else {} %}
+        {% set n = p.get('ev_max_price_ct_per_kwh') %}
+        {{ n if p.get('schema_version') == 1 and p.get('schema_version') is not boolean
+           and p.get('ready') is sameas true and n is number and n is not boolean
+           and is_number(n) and -100 <= n <= 200 else 'None' }}
+      availability_mode: all
+      availability: &price_settings_availability
+        - topic: ess_control/cerbo/availability
+        - topic: ess_control/cerbo/settings/state
+          value_template: >-
+            {% set p = value_json if value_json is defined and value_json is mapping else {} %}
+            {% set ev = p.get('ev_max_price_ct_per_kwh') %}
+            {% set house = p.get('house_battery_max_price_ct_per_kwh') %}
+            {% set ev_valid = ev is none or (ev is number and ev is not boolean and is_number(ev)
+               and -100 <= ev <= 200) %}
+            {% set house_valid = house is none or (house is number and house is not boolean and is_number(house)
+               and -100 <= house <= 200) %}
+            {{ 'online' if p.get('schema_version') == 1 and p.get('schema_version') is not boolean
+               and p.get('ready') is sameas true and 'ev_max_price_ct_per_kwh' in p
+               and 'house_battery_max_price_ct_per_kwh' in p
+               and ev_valid and house_valid else 'offline' }}
+
+    - name: Maximaler Ladepreis Hausakku
+      unique_id: ess_shadow_house_max_price
+      default_entity_id: number.ess_shadow_house_max_price
+      icon: mdi:home-battery
+      unit_of_measurement: ct/kWh
+      min: -100
+      max: 200
+      step: 0.1
+      mode: box
+      qos: 1
+      retain: false
+      optimistic: false
+      command_topic: ess_control/cerbo/settings/house_battery_max_price_ct_per_kwh/set
+      state_topic: ess_control/cerbo/settings/state
+      payload_reset: 'None'
+      value_template: >-
+        {% set p = value_json if value_json is defined and value_json is mapping else {} %}
+        {% set n = p.get('house_battery_max_price_ct_per_kwh') %}
+        {{ n if p.get('schema_version') == 1 and p.get('schema_version') is not boolean
+           and p.get('ready') is sameas true and n is number and n is not boolean
+           and is_number(n) and -100 <= n <= 200 else 'None' }}
+      availability_mode: all
+      availability: *price_settings_availability
+
+    - name: Tesla-Fallback Ladefenster
+      unique_id: ess_shadow_ev_fallback_hours
+      default_entity_id: number.ess_shadow_ev_fallback_hours
+      unit_of_measurement: h
+      min: 1
+      max: 24
+      step: 1
+      mode: box
+      qos: 1
+      retain: false
+      optimistic: false
+      command_topic: ess_control/cerbo/settings/ev_fallback_hours/set
+      state_topic: ess_control/cerbo/settings/state
+      payload_reset: 'None'
+      value_template: >-
+        {% from 'ess_shadow.jinja' import fallback_setting %}
+        {{ fallback_setting(value_json | default(none), 'ev_fallback_hours') | trim }}
+      availability_mode: all
+      availability:
+        - topic: ess_control/cerbo/availability
+        - topic: ess_control/cerbo/settings/state
+          value_template: >-
+            {% from 'ess_shadow.jinja' import fallback_setting %}
+            {{ 'offline' if fallback_setting(value_json | default(none), 'ev_fallback_hours') | trim == 'None' else 'online' }}
+
+    - name: Tesla-Fallback Ziel-SoC
+      unique_id: ess_shadow_ev_fallback_target_soc
+      default_entity_id: number.ess_shadow_ev_fallback_target_soc
+      unit_of_measurement: '%'
+      min: 1
+      max: 100
+      step: 1
+      mode: box
+      qos: 1
+      retain: false
+      optimistic: false
+      command_topic: ess_control/cerbo/settings/ev_fallback_target_soc/set
+      state_topic: ess_control/cerbo/settings/state
+      payload_reset: 'None'
+      value_template: >-
+        {% from 'ess_shadow.jinja' import fallback_setting %}
+        {{ fallback_setting(value_json | default(none), 'ev_fallback_target_soc') | trim }}
+      availability_mode: all
+      availability:
+        - topic: ess_control/cerbo/availability
+        - topic: ess_control/cerbo/settings/state
+          value_template: >-
+            {% from 'ess_shadow.jinja' import fallback_setting %}
+            {{ 'offline' if fallback_setting(value_json | default(none), 'ev_fallback_target_soc') | trim == 'None' else 'online' }}
+
+    - name: Tesla-Fallback nutzbare Akkukapazität
+      unique_id: ess_shadow_ev_fallback_usable_capacity_kwh
+      default_entity_id: number.ess_shadow_ev_fallback_usable_capacity_kwh
+      unit_of_measurement: kWh
+      min: 0
+      max: 200
+      step: 1
+      mode: box
+      qos: 1
+      retain: false
+      optimistic: false
+      command_topic: ess_control/cerbo/settings/ev_fallback_usable_capacity_kwh/set
+      state_topic: ess_control/cerbo/settings/state
+      payload_reset: 'None'
+      value_template: >-
+        {% from 'ess_shadow.jinja' import fallback_setting %}
+        {{ fallback_setting(value_json | default(none), 'ev_fallback_usable_capacity_kwh') | trim }}
+      availability_mode: all
+      availability:
+        - topic: ess_control/cerbo/availability
+        - topic: ess_control/cerbo/settings/state
+          value_template: >-
+            {% from 'ess_shadow.jinja' import fallback_setting %}
+            {{ 'offline' if fallback_setting(value_json | default(none), 'ev_fallback_usable_capacity_kwh') | trim == 'None' else 'online' }}
+
+  switch:
+    - name: Tesla-Fallback planen
+      unique_id: ess_shadow_ev_fallback_enabled
+      default_entity_id: switch.ess_shadow_ev_fallback_enabled
+      icon: mdi:calendar-clock
+      payload_on: 'true'
+      payload_off: 'false'
+      qos: 1
+      retain: false
+      optimistic: false
+      command_topic: ess_control/cerbo/settings/ev_fallback_enabled/set
+      state_topic: ess_control/cerbo/settings/state
+      value_template: >-
+        {% from 'ess_shadow.jinja' import fallback_setting %}
+        {{ fallback_setting(value_json | default(none), 'ev_fallback_enabled') | trim }}
+      availability_mode: all
+      availability:
+        - topic: ess_control/cerbo/availability
+        - topic: ess_control/cerbo/settings/state
+          value_template: >-
+            {% from 'ess_shadow.jinja' import fallback_setting %}
+            {{ 'offline' if fallback_setting(value_json | default(none), 'ev_fallback_enabled') | trim == 'None' else 'online' }}
+
   sensor:
     - name: ESS Shadow Status
       unique_id: ess_shadow_status

@@ -52,11 +52,17 @@ function importGraph(remapped) {
 function harness(remapped = false) {
   const { nodes, ids } = importGraph(remapped);
   const graph = new Map(nodes.map(node => [node.id, node]));
-  const values = new Map();
+  // These tests isolate the existing observer. Settings disk/ack behavior is
+  // exercised by ess-price-settings tests and the generated integration tests.
+  const values = new Map([['essShadowPriceSettings', {
+    ready: true, evMaxPriceEurPerKwh: 0.30, houseBatteryMaxPriceEurPerKwh: null,
+  }]]);
+  const shared = new Map();
   let now = NOW;
   return {
     nodes,
     get runtime() { return values.get('essShadow'); },
+    setWallboxTestResult(value) { shared.set('essWallboxTestResult', value); },
     time(value) { now = value; },
     // Model Core's scoped delivery, then execute the generated wired adapter.
     // The envelope's source is the actual emitting graph node, after import.
@@ -83,6 +89,7 @@ function harness(remapped = false) {
       return plain(new vm.Script(`(function () {\n${node[field]}\n})()`).runInNewContext({
         msg: cloneEnvelope(message), Buffer,
         flow: { get: key => values.get(key), set: (key, value) => values.set(key, value) },
+        global: { get: key => shared.get(key) },
         Date: class extends Date { static now() { return now; } },
         node: { status() {} },
       }));
@@ -280,11 +287,53 @@ for (const remapped of [false, true]) {
   });
 }
 
-test('shadow flow has no hardware writer, mqtt input or command topic', () => {
+test('shadow flow has no hardware writer and permits only settings and Tesla telemetry inputs', () => {
   assert.equal(flow.filter(n => n.type.startsWith('victron-output-')).length, 0);
-  assert.equal(flow.filter(n => n.type === 'mqtt in').length, 0);
-  assert.equal(flow.some(n => /command|\/set|\/start|\/stop/i.test(n.topic ?? '')), false);
+  const settingsTopics = [
+    'ess_control/cerbo/settings/ev_max_price_ct_per_kwh/set',
+    'ess_control/cerbo/settings/house_battery_max_price_ct_per_kwh/set',
+    'ess_control/cerbo/settings/ev_fallback_enabled/set',
+    'ess_control/cerbo/settings/ev_fallback_hours/set',
+    'ess_control/cerbo/settings/ev_fallback_target_soc/set',
+    'ess_control/cerbo/settings/ev_fallback_usable_capacity_kwh/set',
+  ];
+  const socTopic = 'ess_control/cerbo/telemetry/tesla_soc';
+  assert.deepEqual(flow.filter(n => n.type === 'mqtt in').map(n => n.topic), [socTopic, ...settingsTopics]);
+  assert.deepEqual(flow.find(n => n.topic === socTopic).wires, [['shadow-tesla-soc']]);
+  assert.ok(flow.filter(n => /command|\/set|\/start|\/stop/i.test(n.topic ?? ''))
+    .every(n => settingsTopics.includes(n.topic)));
   assert.ok(flow.every(n => !Object.hasOwn(n, 'initial')));
+});
+
+test('generated Shadow flow observes a plug, ingests fresh SoC and publishes a separate fallback preview', () => {
+  const h = configured();
+  boot(h);
+  h.runtime.evFallbackConfig = { evFallbackEnabled: true, evFallbackHours: 6,
+    evFallbackTargetSoc: 50, evFallbackUsableCapacityKwh: 60 };
+  h.run('shadow-router', { event: { type: 'SAMPLE', key: 'evStatus', value: 0, observedAtMs: NOW - 500 } });
+  samples(h);
+  const request = h.run('shadow-tibber-request');
+  const body = priceBody();
+  body.data.viewer.homes[0].currentSubscription.priceInfo.today
+    .forEach((slot, i) => { slot.total = [0.52, 0.38, 0.30, 0.51, 0.31, 0.35, 0.48][i % 7]; });
+  h.run('shadow-tibber-response', { ...request, statusCode: 200, payload: body });
+  const topic = 'ess_control/cerbo/telemetry/tesla_soc';
+  const payload = JSON.stringify({ schema_version: 1, soc: 20, observed_at: new Date(NOW).toISOString() });
+  assert.equal(h.run('shadow-tesla-soc', { topic, payload, retain: true }), null);
+  const trigger = h.run('shadow-tesla-soc', { topic, payload });
+  const observedAt = new Date(NOW - 2_000).toISOString();
+  h.setWallboxTestResult({ phase: 'IDLE', reason: 'VEHICLE_STOPPED', observed_at: observedAt, diagnostic: 'private' });
+  const output = payloads(publish(h, h.run('shadow-planner', trigger)));
+  const status = output.find(m => m.topic.endsWith('/status')).payload;
+  assert.deepEqual(status.wallbox_test_result, { phase: 'IDLE', reason: 'VEHICLE_STOPPED', observed_at: observedAt });
+  const preview = status.ev_fallback_preview;
+  assert.equal(preview.state, 'FALLBACK');
+  assert.deepEqual(preview.cycles.map(c => c.price_eur_per_kwh), [0.3, 0.31]);
+  assert.equal(preview.target_soc, 50);
+  assert.equal(preview.soc_observed_at, new Date(NOW).toISOString());
+  assert.deepEqual(preview.last_soc_report, { soc: 20, observed_at: new Date(NOW).toISOString() });
+  assert.equal(preview.deadline, new Date(NOW + 6 * 3_600_000).toISOString());
+  assert.ok(!Object.hasOwn(preview, 'actions'));
 });
 
 test('all real services and credentials are blank in the generated artifact', () => {
@@ -303,7 +352,7 @@ test('the import graph has one tab, stable unique IDs, valid wires and Core/Vict
   assert.equal(byId.size, flow.length);
   assert.deepEqual(buildEssShadowFlow().map(n => n.id), flow.map(n => n.id));
   const allowed = new Set(['tab', 'comment', 'inject', 'function', 'file', 'file in',
-    'http request', 'catch', 'status', 'debug', 'mqtt out', 'mqtt-broker',
+    'http request', 'catch', 'status', 'debug', 'mqtt out', 'mqtt in', 'mqtt-broker',
     'victron-input-system', 'victron-input-ess', 'victron-input-evcharger']);
   for (const node of flow) {
     assert.ok(allowed.has(node.type), node.type);
@@ -344,6 +393,7 @@ test('File In catches consume only duplicate native errors and retain correlated
     'shadow-ledger-readback': 'shadow-ledger-verify',
     'shadow-recovery-read': 'shadow-recovery-result',
     'shadow-recovery-readback': 'shadow-recovery-result',
+    'shadow-price-settings-read': 'shadow-price-settings',
   };
   const catcher = byId.get('shadow-catch-file-read');
   assert.equal(catcher?.type, 'catch');

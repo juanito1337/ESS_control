@@ -1,6 +1,8 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runtimePublishPolicy } from '../src/ess-shadow/mqtt-payload.mjs';
+import { TESLA_SOC_TOPIC } from '../src/ess-shadow/tesla-fallback.mjs';
+import { EMPTY_PRICE_SETTINGS, EV_FALLBACK_DEFAULTS, PRICE_SETTINGS_COMMAND_TOPICS } from '../src/ess-shadow/price-settings.mjs';
 import { buildScopedStatusAdapter } from './ess-shadow-status-adapters.mjs';
 import { writeFenceHelpers } from './ess-shadow-write-fence-adapter.mjs';
 import { recoveryConfigInitialize, recoveryConfigAdapter, recoveryHelpers,
@@ -25,10 +27,12 @@ const dependencies = {
   config: '',
   telemetry: 'const { validateShadowConfig } = config;',
   'time-grid': 'const { PRODUCT_RULES } = config;',
-  tariff: '', 'session-ledger': '',
+  tariff: '', 'session-ledger': '', 'price-settings': '',
   'session-observer': 'const { advanceSessionRecord, createSessionRecord } = sessionLedger;',
   'house-battery-plan': '',
-  'mqtt-payload': 'const { buildHouseBatteryPreview } = houseBatteryPlan;',
+  'tesla-fallback': 'const { PRODUCT_RULES, validateShadowConfig } = config;',
+  'wallbox-test-result': '',
+  'mqtt-payload': 'const { buildHouseBatteryPreview } = houseBatteryPlan; const { buildTeslaFallbackPreview } = teslaFallback;\nconst { sanitizeWallboxTestResult } = wallboxTestResult;',
   'session-recovery': 'const { validateShadowConfig } = config;\nconst { normalizeTelemetry } = telemetry;\n' +
     'const { nextMobilityWindow } = timeGrid;\nconst { encodeSessionRecord, decodeSessionSlot, selectLatestSessionSlot, nextSessionSlot } = sessionLedger;\n' +
     'const { createSessionObserver } = sessionObserver;',
@@ -72,16 +76,28 @@ if (!rt) {
     lastStatusPublishedAtMs: null, lastStatusInvalid: null, lastOrdinaryWriteAtMs: null,
     lastPlanPublishedAtMs: null, lastPlanValidUntilMs: null, prefix: null };
 }
+flow.set('essShadowPriceDefaults', {
+  evMaxPriceEurPerKwh: local.EV_MAX_PRICE_EUR_PER_KWH,
+  houseBatteryMaxPriceEurPerKwh: local.HOUSE_BATTERY_MAX_PRICE_EUR_PER_KWH,
+  ...${JSON.stringify(EV_FALLBACK_DEFAULTS)},
+});
+const priceSettings = flow.get('essShadowPriceSettings');
 rt.config = config.validateShadowConfig({
   evPhases: local.EV_PHASES, evPhaseIndexes: local.EV_PHASE_INDEXES,
   gridConnectionLimitKw: local.GRID_CONNECTION_LIMIT_KW, gridReserveKw: local.GRID_RESERVE_KW,
   gridPhaseLimitA: local.GRID_PHASE_LIMIT_A, gridPhaseReserveA: local.GRID_PHASE_RESERVE_A,
-  evMaxPriceEurPerKwh: local.EV_MAX_PRICE_EUR_PER_KWH,
+  evMaxPriceEurPerKwh: priceSettings?.ready === true ? priceSettings.evMaxPriceEurPerKwh : null,
 });
 rt.houseBatteryConfig = {
   targetMinSoc: local.HOUSE_BATTERY_TARGET_MIN_SOC,
-  maxPriceEurPerKwh: local.HOUSE_BATTERY_MAX_PRICE_EUR_PER_KWH,
+  maxPriceEurPerKwh: priceSettings?.ready === true ? priceSettings.houseBatteryMaxPriceEurPerKwh : null,
 };
+rt.evFallbackConfig = priceSettings?.ready === true ? {
+  evFallbackEnabled: priceSettings.evFallbackEnabled,
+  evFallbackHours: priceSettings.evFallbackHours,
+  evFallbackTargetSoc: priceSettings.evFallbackTargetSoc,
+  evFallbackUsableCapacityKwh: priceSettings.evFallbackUsableCapacityKwh,
+} : null;
 flow.set('essShadow', rt);
 if (['BOOT', 'TICK', 'PLAN_TICK', 'POLL'].includes(msg.topic)) return { event: { type: msg.topic } };
 if (msg.topic !== 'SAMPLE' || !${JSON.stringify(inputs.map(([key]) => key))}.includes(msg.key)) return null;
@@ -104,6 +120,9 @@ if (event.type === 'SAMPLE') {
   rt.samples[event.key] = { value: typeof event.value === 'number' && Number.isFinite(event.value) ? event.value : null,
     observedAtMs: Number.isSafeInteger(event.observedAtMs) ? event.observedAtMs : Date.now(),
     revision: ++rt.sampleSerial };
+  if (event.key === 'evStatus') {
+    rt.teslaPlug = teslaFallback.observeTeslaPlug(rt.teslaPlug, rt.samples.evStatus, rt.config.config.maxTelemetryAgeSeconds);
+  }
   recovery = shadowRecovery({ type: 'SAMPLE', key: event.key, ...rt.samples[event.key] });
   // Recovery owns its post-cutover queue. Normal recording resumes from the
   // reducer's seed after activation; old restart handling cannot erase proof.
@@ -116,6 +135,16 @@ if (!rt.started) return [null, {}, event.type === 'POLL' ? {} : null];
 if (event.type === 'POLL') return [null, null, {}];
 if (!rt.booted || event.type === 'BOOT') return null;
 return [{ event: { type: event.type === 'PLAN_TICK' ? 'PLAN_TICK' : 'TICK' } }, null, null, recovery.reads, recovery.writes];
+`;
+
+const teslaSocAdapter = `
+const rt = flow.get('essShadow');
+if (!rt) return null;
+const sample = teslaFallback.readTeslaSoc(msg, Date.now());
+if (!sample || (rt.teslaSoc && rt.teslaSoc.observedAtMs >= sample.observedAtMs)) return null;
+rt.teslaSoc = sample;
+flow.set('essShadow', rt);
+return { event: { type: 'TICK' } };
 `;
 
 const ledgerStart = `
@@ -189,6 +218,9 @@ if (!rt?.booted || !['BOOT', 'TICK', 'PLAN_TICK', 'LEDGER_SAVED', 'PRICE_UPDATED
 const nowMs = Date.now();
 const window = timeGrid.nextMobilityWindow(nowMs);
 const snapshot = telemetry.normalizeTelemetry(rt.samples, nowMs, rt.config.config);
+if (rt.teslaPlug?.pluggedAtMs !== null && rt.teslaPlug?.pluggedAtMs !== undefined) {
+  rt.teslaSoc = teslaFallback.observeTeslaSocContinuity(rt.teslaSoc, snapshot);
+}
 if (rt.prefix !== rt.config.config.sessionFilePrefix) { rt.ledger.ready = false; rt.io = null; }
 let write = null;
 if (rt.ledger.ready && snapshot.ok && !rt.io && !flow.get('essShadowWriteFence') && !shadowRecoveryBusy()) {
@@ -256,6 +288,8 @@ if (!rt.ledger.ready || rt.io || rt.sessionPending || flow.get('essShadowWriteFe
   plan.planId = planner.computePlanId(plan);
 }
 rt.view = { nowMs, plan, telemetry: snapshot, tariff: displayPrices,
+  tesla: { plug: rt.teslaPlug, settings: rt.evFallbackConfig, soc: rt.teslaSoc,
+    config: { ...rt.config.config, evMaxPriceEurPerKwh } },
   maxPriceAgeSeconds: rt.config.config.maxPriceAgeSeconds,
   evMaxPriceEurPerKwh,
   houseBattery: { config: rt.houseBatteryConfig, soc: rt.samples.soc, minSoc: rt.samples.minSoc,
@@ -321,7 +355,8 @@ const send = (topic, payload, retain) => {
 const event = code => mqttPayload.buildEventPayload({ code, atMs: rt.view.nowMs, planId: rt.view.plan.planId });
 try {
   if (msg.kind === 'STATUS') {
-    const payload = mqttPayload.buildStatusPayload(rt.view);
+    const result = typeof global === 'undefined' ? undefined : global.get?.(wallboxTestResult.WALLBOX_TEST_RESULT_KEY);
+    const payload = mqttPayload.buildStatusPayload({ ...rt.view, wallboxTestResult: result });
     const invalid = payload.availability === 'offline';
     const due = rt.lastStatusPublishedAtMs === null || rt.view.nowMs - rt.lastStatusPublishedAtMs >= 10000;
     if (!due && !(invalid && rt.lastStatusInvalid === false)) return null;
@@ -378,8 +413,8 @@ export function buildEssShadowFlow() {
   inject('shadow-plan-tick', 'Republish plan every 60 seconds', 'PLAN_TICK', false, String(policy.planEverySeconds));
   inject('shadow-tibber-poll', 'Tibber poll every 5 minutes', 'POLL', true, '300');
   fn('shadow-config', 'LOCAL CONFIG: non-secret site limits', localConfig + embed('config') + configAdapter,
-    [['shadow-router']], { initialize: "flow.set('essShadowGeneration', (flow.get('essShadowGeneration') || 0) + 1);\nflow.set('essShadow', null);" });
-  fn('shadow-router', 'Allowlisted inputs / ledger boot gate', recoverySupport() + routerAdapter,
+    [['shadow-router', 'shadow-price-settings-defaults']], { initialize: "flow.set('essShadowGeneration', (flow.get('essShadowGeneration') || 0) + 1);\nflow.set('essShadow', null);" });
+  fn('shadow-router', 'Allowlisted inputs / ledger boot gate', recoverySupport() + embed('tesla-fallback') + routerAdapter,
     [['shadow-planner'], ['shadow-ledger-start'], ['shadow-tibber-request'], ['shadow-recovery-read'], ['shadow-recovery-write']]);
   fn('shadow-recovery-config', 'LOCAL RECOVERY: operator facts; default disabled', recoveryConfigAdapter,
     [['shadow-router']], { initialize: recoveryConfigInitialize });
@@ -422,7 +457,7 @@ export function buildEssShadowFlow() {
   fn('shadow-tibber-response', 'Correlate / reduce HTTP envelope', embed('config', 'time-grid', 'tariff') + responseAdapter,
     [['shadow-planner']]);
   fn('shadow-planner', 'Shadow plan / durable session candidates',
-    recoverySupport() + embed('planner') + plannerAdapter,
+    recoverySupport() + embed('planner', 'tesla-fallback') + plannerAdapter,
     [['shadow-ledger-write'], ['shadow-publish']]);
   // Core overwrite mode emits its output only after the write stream closes.
   add('shadow-ledger-write', 'file', 'Overwrite inactive slot and close', [['shadow-ledger-readback']], {
@@ -432,18 +467,64 @@ export function buildEssShadowFlow() {
   add('shadow-ledger-readback', 'file in', 'Read closed file byte-for-byte', [['shadow-ledger-verify']], reader);
   fn('shadow-ledger-verify', 'Accept only correlated exact readback', embed('session-ledger') + writeFenceHelpers + verifyAdapter,
     [['shadow-planner']]);
-  fn('shadow-publish', 'Task-5 projection / exact topic allowlist', embed('house-battery-plan', 'mqtt-payload') + publishAdapter,
+  fn('shadow-publish', 'Task-5 projection / exact topic allowlist', embed('config', 'tesla-fallback', 'house-battery-plan', 'wallbox-test-result', 'mqtt-payload') + publishAdapter,
     [['shadow-mqtt-runtime'], ['shadow-mqtt-retained'], ['shadow-debug']]);
   const mqtt = { topic: '', qos: '1', respTopic: '', contentType: '', userProps: '', correl: '', expiry: '', broker: 'shadow-mqtt-broker' };
+  add('shadow-tesla-soc-mqtt', 'mqtt in', 'Tesla SoC from Home Assistant', [['shadow-tesla-soc']],
+    { topic: TESLA_SOC_TOPIC, qos: '1', datatype: 'utf8', broker: 'shadow-mqtt-broker', nl: false, rap: true, rh: 2 });
+  fn('shadow-tesla-soc', 'Validate Tesla SoC source timestamp', embed('config', 'tesla-fallback') + teslaSocAdapter, [['shadow-planner']]);
   add('shadow-mqtt-runtime', 'mqtt out', 'Status / plan / events (non-retained)', [], { ...mqtt, retain: 'false' });
   add('shadow-mqtt-retained', 'mqtt out', 'Discovery / availability (retained)', [], { ...mqtt, retain: 'true' });
-  nodes.push({ id: 'shadow-mqtt-broker', type: 'mqtt-broker', name: 'LOCAL publish-only broker',
+  nodes.push({ id: 'shadow-mqtt-broker', type: 'mqtt-broker', name: 'LOCAL telemetry and price settings',
     broker: '', port: '1883', clientid: '', autoConnect: true, usetls: false, protocolVersion: '4',
     keepalive: '60', cleansession: true, autoUnsubscribe: true,
     birthTopic: '', birthQos: '1', birthPayload: '', birthRetain: 'false', birthMsg: {},
     closeTopic: 'ess_control/cerbo/availability', closeQos: '1', closePayload: 'offline', closeRetain: 'true', closeMsg: {},
     willTopic: 'ess_control/cerbo/availability', willQos: '1', willPayload: 'offline', willRetain: 'true', willMsg: {},
     sessionExpiry: '',
+  });
+  const settingsLabels = {
+    ev_max_price_ct_per_kwh: 'HA Preisgrenze: Tesla',
+    house_battery_max_price_ct_per_kwh: 'HA Preisgrenze: Hausakku',
+    ev_fallback_enabled: 'HA Tesla-Reserve: Freigabe',
+    ev_fallback_hours: 'HA Tesla-Reserve: Zeitfenster',
+    ev_fallback_target_soc: 'HA Tesla-Reserve: Ziel-SoC',
+    ev_fallback_usable_capacity_kwh: 'HA Tesla-Reserve: nutzbare Kapazität',
+  };
+  for (const topic of Object.keys(PRICE_SETTINGS_COMMAND_TOPICS)) {
+    const field = topic.split('/').at(-2);
+    add(`shadow-price-settings-input-${field}`, 'mqtt in', settingsLabels[field],
+      [['shadow-price-settings']], { topic, qos: '1',
+        datatype: 'utf8', broker: 'shadow-mqtt-broker', nl: false, rap: true, rh: 0, inputs: 0 });
+  }
+  fn('shadow-price-settings-defaults', 'Lokale Startwerte für Ladepreisgrenzen',
+    "return { topic: 'LOCAL_PRICE_DEFAULTS', defaults: flow.get('essShadowPriceDefaults') };",
+    [['shadow-price-settings']]);
+  fn('shadow-price-settings', 'Ladepreisgrenzen prüfen, speichern und bestätigen', embed('price-settings') +
+    'return priceSettings.handlePriceSettingsMessage(msg, context, flow, node, Date.now());',
+    [['shadow-price-settings-read'], ['shadow-price-settings-write'], ['shadow-mqtt-retained'],
+      ['shadow-price-settings-refresh'], ['shadow-price-settings-debug']], {
+      initialize: `context.set('priceSettingsRuntime', null);\nflow.set('essShadowPriceSettings', ${JSON.stringify(EMPTY_PRICE_SETTINGS)});`,
+    });
+  add('shadow-price-settings-read', 'file in', 'Gespeicherte Ladepreisgrenzen zurücklesen',
+    [['shadow-price-settings']], reader);
+  add('shadow-price-settings-write', 'file', 'Ladepreisgrenzen speichern und Datei schließen',
+    [['shadow-price-settings']], { filename: 'filename', filenameType: 'msg', appendNewline: false,
+      createDir: false, overwriteFile: 'true', encoding: 'utf8' });
+  fn('shadow-price-settings-refresh', 'Vorschau nach Preisänderung aktualisieren',
+    "const rt = flow.get('essShadow');\nif (rt) { rt.lastStatusPublishedAtMs = null; rt.lastPlanPublishedAtMs = null; flow.set('essShadow', rt); }\nreturn { topic: 'PLAN_TICK' };",
+    [['shadow-config']]);
+  add('shadow-price-settings-tick', 'inject', 'Preisgrenzen bestätigen / Speicher überwachen',
+    [['shadow-price-settings']], { props: [{ p: 'topic', vt: 'str' }], topic: 'TICK', once: false,
+      onceDelay: '0.5', repeat: '1', crontab: '' });
+  add('shadow-price-settings-catch', 'catch', 'Fehler beim Speichern der Preisgrenzen',
+    [['shadow-price-settings-error']], { scope: ['shadow-price-settings-write'], uncaught: false });
+  fn('shadow-price-settings-error', 'Speicherfehler der Preisgrenzen melden',
+    "const io = msg.priceSettingsIo;\nif (!io || typeof msg.filename !== 'string') return null;\nreturn { filename: msg.filename, priceSettingsIo: { token: io.token, stage: io.stage, slot: io.slot }, error: { code: 'WRITE_FAILED' } };",
+    [['shadow-price-settings']]);
+  add('shadow-price-settings-debug', 'debug', 'Status der Ladepreisgrenzen', [], {
+    active: true, tosidebar: true, console: false, tostatus: false, complete: 'payload',
+    targetType: 'msg', statusVal: '', statusType: 'auto',
   });
   add('shadow-debug', 'debug', 'Fixed-code sanitized shadow events', [], {
     active: true, tosidebar: true, console: false, tostatus: false, complete: 'payload',
@@ -461,13 +542,13 @@ export function buildEssShadowFlow() {
   scopedRole('http', 'http', ['shadow-tibber-http']);
   scopedRole('ledger', 'ledger', ['shadow-ledger-write']);
   for (const [key] of inputs) scopedRole(`telemetry-${key}`, 'telemetry', [`shadow-input-${key}`], key);
-  add('shadow-instructions', 'comment', 'READ ONLY: select inputs, enter site limits, configure local credentials', [], {
-    info: 'Core + Victron input nodes only. Broker account must be publish-only. Two session slots live in the Node-RED writable user directory; retain them across deployments. Both boot reads finish before publication. Discovery expires status after 30 seconds and plans after 180 seconds.',
+  add('shadow-instructions', 'comment', 'Passive Vorschau · Ladepreisgrenzen in Home Assistant', [], {
+    info: 'Core + Victron input nodes. HA may change only validated price limits and Tesla reserve settings over MQTT. The broker account needs read rights on the corresponding settings topics and publishes telemetry and accepted settings. Session and price settings slots live in the Node-RED user directory. Discovery expires status after 30 seconds and plans after 180 seconds.',
   });
   // Core File In also emits an error notification. Its normal output carries
   // the correlated result to the reducer, so consume the duplicate here.
   add('shadow-catch-file-read', 'catch', 'Consume duplicate File In errors', [[]], {
-    scope: ['shadow-ledger-read', 'shadow-ledger-readback', 'shadow-recovery-read', 'shadow-recovery-readback'],
+    scope: ['shadow-ledger-read', 'shadow-ledger-readback', 'shadow-recovery-read', 'shadow-recovery-readback', 'shadow-price-settings-read'],
     uncaught: false,
   });
   return nodes;

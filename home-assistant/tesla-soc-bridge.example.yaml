@@ -1,0 +1,40 @@
+# Optionales Home-Assistant-Paket für eine manuelle Ladestandmeldung.
+# Als packages/tesla_soc_bridge.yaml ablegen und unter homeassistant.packages einbinden:
+#   tesla_soc_bridge: !include packages/tesla_soc_bridge.yaml
+# Am angeschlossenen Tesla den aktuellen SoC aus der Tesla-App ablesen,
+# in den Helfer eingeben und script.ess_tesla_soc_senden ausführen.
+# −1 bedeutet keine offene Eingabe.
+
+input_number:
+  ess_tesla_soc_manuell:
+    name: ESS Tesla · aktueller Ladestand aus der Tesla-App
+    min: -1
+    max: 100
+    initial: -1
+    step: 1
+    mode: box
+    unit_of_measurement: '%'
+
+script:
+  ess_tesla_soc_senden:
+    alias: ESS Tesla · Ladestand melden
+    description: Meldet den gerade abgelesenen Ladestand des angeschlossenen Tesla an die Planvorschau.
+    mode: single
+    sequence:
+      - variables:
+          soc: "{{ states('input_number.ess_tesla_soc_manuell') | float(-1) }}"
+      - condition: template
+        value_template: "{{ is_number(soc) and 0 <= soc <= 100 }}"
+      - action: mqtt.publish
+        data:
+          topic: ess_control/cerbo/telemetry/tesla_soc
+          qos: 1
+          retain: false
+          payload: >-
+            {{ {'schema_version': 1, 'soc': soc,
+                'observed_at': utcnow().isoformat(timespec='milliseconds') | replace('+00:00', 'Z')} | to_json }}
+      - action: input_number.set_value
+        target:
+          entity_id: input_number.ess_tesla_soc_manuell
+        data:
+          value: -1

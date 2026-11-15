@@ -10,36 +10,28 @@
 {{- local.strftime(' %z') -}}
 {%- endmacro %}
 
-{% macro house_battery(status_ok, status_attrs, clock) -%}
-{% set messages = {
- 'CONFIG_REQUIRED': 'Hausakku-Preisgrenze fehlt. In LOCAL CONFIG eintragen.',
- 'CONFIG_INVALID': 'Hausakku-Konfiguration ungültig.',
- 'BATTERY_DATA_UNAVAILABLE': 'Hausakku-Messwerte fehlen oder sind veraltet.',
- 'TARIFF_UNAVAILABLE': 'Tarifdaten für die Hausakku-Vorschau fehlen oder sind veraltet.',
- 'TARGET_ALREADY_MET': 'Ist-SoC hat das Ziel bereits erreicht.',
- 'MIN_SOC_ALREADY_AT_TARGET': 'Eingestellter Mindest-SoC liegt bereits auf Zielniveau oder höher.',
- 'NO_CHEAP_WINDOW': 'Kein veröffentlichtes Tarifintervall innerhalb der Hausakku-Preisgrenze.',
- 'PLANNED': 'Vorschlag für den Mindest-SoC' } %}
-{% set fields = [
- ('battery_soc', 'Ist-SoC', '%'), ('baseline_min_soc', 'Eingestellter Mindest-SoC', '%'),
- ('target_min_soc', 'Ziel-Mindest-SoC', '%'), ('max_price_eur_per_kwh', 'Hausakku-Preisgrenze', 'EUR/kWh') ] %}
+{# Validate once using the same rules for the house card and the tariff tables. #}
+{% macro read_house_battery(status_ok, status_attrs, clock) -%}
 {% if not status_ok %}
-Status unbekannt oder veraltet. Hausakku-Vorschau nicht verfügbar.
+{{ {'state': 'STATUS_UNAVAILABLE'} | to_json }}
 {% elif 'house_battery_preview' not in status_attrs %}
-Hausakku-Vorschau wird vom Shadow-Flow noch nicht geliefert.
+{{ {'state': 'NOT_REPORTED'} | to_json }}
 {% else %}
 {% set preview = status_attrs.house_battery_preview %}
 {% set state = preview.get('state') if preview is mapping else none %}
-{% set computed = state in ['PLANNED', 'TARGET_ALREADY_MET', 'MIN_SOC_ALREADY_AT_TARGET', 'NO_CHEAP_WINDOW'] %}
-{% set check = namespace(ok=state is string and state in messages, times={}) %}
+{% set computed_states = ['PLANNED', 'TARGET_ALREADY_MET', 'MIN_SOC_ALREADY_AT_TARGET', 'NO_CHEAP_WINDOW'] %}
+{% set computed = state in computed_states %}
+{% set check = namespace(ok=state is string and (computed or state in [
+ 'CONFIG_REQUIRED', 'CONFIG_INVALID', 'BATTERY_DATA_UNAVAILABLE', 'TARIFF_UNAVAILABLE']), times={}, values={}) %}
 {% if check.ok %}
-{% for key, label, unit in fields %}
+{% for key in ['battery_soc', 'baseline_min_soc', 'target_min_soc', 'max_price_eur_per_kwh'] %}
 {% set value = preview.get(key) %}
 {% if key not in preview or (value is none and computed) or
  (value is not none and (value is not number or value is boolean or not is_number(value)
- or (unit == '%' and not 0 <= value <= 100))) %}
+ or (key != 'max_price_eur_per_kwh' and not 0 <= value <= 100))) %}
 {% set check.ok = false %}
 {% endif %}
+{% set check.values = dict(check.values, **{key: value}) %}
 {% endfor %}
 {% for key in ['start', 'end', 'valid_until'] %}
 {% set value = preview.get(key) %}
@@ -62,21 +54,197 @@ Hausakku-Vorschau wird vom Shadow-Flow noch nicht geliefert.
 {% set check.ok = t.start is none and t.end is none %}
 {% endif %}
 {% endif %}
-{% if not check.ok %}
-Hausakku-Vorschau ungültig oder abgelaufen.
+{% if check.ok %}
+{{ dict(check.values, state=state, times=check.times) | to_json }}
 {% else %}
-{% if state == 'PLANNED' %}
-**{{ messages[state] }}**
+{{ {'state': 'INVALID'} | to_json }}
+{% endif %}
+{% endif %}
+{%- endmacro %}
 
-**Auf {{ preview.target_min_soc }} % anheben:** {{ berlin_time(t.start, true) if t.start > clock else 'ab jetzt' }}
+{% macro house_battery(status_ok, status_attrs, clock) -%}
+{% set house = read_house_battery(status_ok, status_attrs, clock) | from_json %}
+{% set messages = {
+ 'STATUS_UNAVAILABLE': 'Status unbekannt oder veraltet. Hausakku-Vorschau nicht verfügbar.',
+ 'NOT_REPORTED': 'Hausakku-Vorschau wird vom Shadow-Flow noch nicht geliefert.',
+ 'INVALID': 'Hausakku-Vorschau ungültig oder abgelaufen.',
+ 'CONFIG_REQUIRED': 'Hausakku-Preisgrenze fehlt. In LOCAL CONFIG eintragen.',
+ 'CONFIG_INVALID': 'Hausakku-Konfiguration ungültig.',
+ 'BATTERY_DATA_UNAVAILABLE': 'Hausakku-Messwerte fehlen oder sind veraltet.',
+ 'TARIFF_UNAVAILABLE': 'Tarifdaten für die Hausakku-Vorschau fehlen oder sind veraltet.',
+ 'TARGET_ALREADY_MET': 'Ist-SoC hat das Ziel bereits erreicht.',
+ 'MIN_SOC_ALREADY_AT_TARGET': 'Eingestellter Mindest-SoC liegt bereits auf Zielniveau oder höher.',
+ 'NO_CHEAP_WINDOW': 'Kein veröffentlichtes Tarifintervall innerhalb der Hausakku-Preisgrenze.' } %}
+{% set fields = [
+ ('battery_soc', 'Ist-SoC', '%'), ('baseline_min_soc', 'Eingestellter Mindest-SoC', '%'),
+ ('target_min_soc', 'Ziel-Mindest-SoC', '%'), ('max_price_eur_per_kwh', 'Hausakku-Preisgrenze', 'EUR/kWh') ] %}
+{% if house.state == 'PLANNED' %}
+**Vorschlag für den Mindest-SoC**
 
-**Auf {{ preview.baseline_min_soc }} % zurücksetzen:** {{ berlin_time(t.end, true) }}
+**Auf {{ house.target_min_soc }} % anheben:** {{ berlin_time(house.times.start, true) if house.times.start > clock else 'ab jetzt' }}
+
+**Auf {{ house.baseline_min_soc }} % zurücksetzen:** {{ berlin_time(house.times.end, true) }}
 {% else %}
-{{ messages[state] }}
+{{ messages[house.state] }}
 {% endif %}
 
-{% for key, label, unit in fields if preview[key] is not none -%}
-- {{ label }}: {{ preview[key] }} {{ unit }}
+{% for key, label, unit in fields if house.get(key) is not none -%}
+- {{ label }}: {{ house[key] }} {{ unit }}
+{% endfor %}
+{%- endmacro %}
+
+{% macro fallback_setting(payload, key) -%}
+{% set p = payload if payload is mapping else {} %}
+{% set value = p.get(key) %}
+{% set limits = {'ev_fallback_hours': (1, 24), 'ev_fallback_target_soc': (1, 100),
+ 'ev_fallback_usable_capacity_kwh': (0, 200)} %}
+{% if p.get('schema_version') != 1 or p.get('schema_version') is boolean or p.get('ready') is not sameas true %}
+None
+{% elif key == 'ev_fallback_enabled' and value is boolean %}
+{{ 'true' if value else 'false' }}
+{% elif key in limits and value is number and value is not boolean and is_number(value)
+ and limits[key][0] <= value <= limits[key][1] and value == value | int %}
+{{ value | int }}
+{% else %}
+None
+{% endif %}
+{%- endmacro %}
+
+{% macro fallback_time(value) -%}
+{% set date = as_datetime(value, none) if value is string else none %}
+{{ (as_timestamp(date) if date is not none and date.utcoffset() == timedelta(0) else none) | to_json }}
+{%- endmacro %}
+
+{% macro read_ev_fallback(status_ok, status_attrs, clock) -%}
+{% set messages = {
+ 'DISABLED': 'Fallback-Vorschau ausgeschaltet.',
+ 'WAITING_FOR_PLUG': 'Warte darauf, dass der Tesla eingesteckt wird.',
+ 'PLUG_TIME_UNKNOWN': 'Einsteckzeitpunkt unbekannt. Ladefenster lässt sich noch nicht bestimmen.',
+ 'WAITING_FOR_SOC': 'Warte auf Tesla-SoC.',
+ 'CAPACITY_REQUIRED': 'Nutzbare Tesla-Akkukapazität fehlt. In den Tesla-Fallback-Einstellungen eintragen.',
+ 'DEADLINE_PASSED': 'Das Ladefenster seit dem Einstecken ist abgelaufen.',
+ 'VEHICLE_UNAVAILABLE': 'Fahrzeug oder Wallbox melden keinen verfügbaren Ladezustand.',
+ 'PRICE_UNAVAILABLE': 'Aktuelle Tibber-Preise fehlen.',
+ 'PRICE_COVERAGE_INCOMPLETE': 'Veröffentlichte Tibber-Preise reichen noch nicht bis zur Ladefrist.',
+ 'INSUFFICIENT_POWER': 'Verfügbare Ladeleistung reicht für diesen Vorschlag nicht aus.',
+ 'TARGET_REACHED': 'Der Tesla hat den gewünschten Mindest-SoC erreicht.' } %}
+{% set preview = status_attrs.get('ev_fallback_preview') %}
+{% set state = preview.get('state') if preview is mapping else none %}
+{% if not status_ok %}
+{{ {'message': 'Status unbekannt oder veraltet. Tesla-Fallback nicht verfügbar.', 'rows': []} | to_json }}
+{% elif 'ev_fallback_preview' not in status_attrs %}
+{{ {'message': 'Der Shadow-Flow meldet noch keine Tesla-Fallback-Vorschau.', 'rows': []} | to_json }}
+{% elif state is string and state in messages %}
+{{ {'message': messages[state], 'rows': []} | to_json }}
+{% else %}
+{% set check = namespace(ok=state in ['BELOW_CAP', 'FALLBACK', 'PARTIAL'], rows=[], values={}) %}
+{% if check.ok %}
+{% set plugged = fallback_time(preview.get('plugged_at')) | from_json %}
+{% set deadline = fallback_time(preview.get('deadline')) | from_json %}
+{% set valid_until = fallback_time(preview.get('valid_until')) | from_json %}
+{% set cycles = preview.get('cycles') %}
+{% set check.ok = plugged is not none and plugged <= clock and deadline is not none and deadline > clock
+ and valid_until is not none and clock < valid_until <= deadline
+ and cycles is sequence and cycles is not string and cycles is not mapping and cycles | length <= 97 %}
+{% for key in ['vehicle_soc', 'target_soc', 'required_kwh', 'planned_kwh', 'missing_kwh', 'above_cap_kwh', 'cost_eur'] %}
+{% set value = preview.get(key) %}
+{% if value is not number or value is boolean or not is_number(value) or (key != 'cost_eur' and value < 0)
+ or (key in ['vehicle_soc', 'target_soc'] and value > 100) %}
+{% set check.ok = false %}
+{% else %}
+{% set check.values = dict(check.values, **{key: value}) %}
+{% endif %}
+{% endfor %}
+{% if check.ok %}
+{% set interval = namespace(end=plugged) %}
+{% for cycle in cycles %}
+{% set row = cycle if cycle is mapping else {} %}
+{% set start = fallback_time(row.get('start')) | from_json %}
+{% set end = fallback_time(row.get('end')) | from_json %}
+{% set price = row.get('price_eur_per_kwh') %}
+{% set energy = row.get('energy_kwh') %}
+{% set above = row.get('above_wish_price') %}
+{% if start is none or end is none or not interval.end <= start < end <= deadline
+ or price is not number or price is boolean or not is_number(price)
+ or energy is not number or energy is boolean or not is_number(energy) or energy <= 0 or above is not boolean %}
+{% set check.ok = false %}
+{% else %}
+{% set interval.end = end %}
+{% if end > clock %}
+{% set check.rows = check.rows + [{'start': start, 'end': end, 'price': price, 'energy': energy, 'above': above}] %}
+{% endif %}
+{% endif %}
+{% endfor %}
+{% endif %}
+{% endif %}
+{% if check.ok %}
+{{ dict(check.values, state=state, rows=check.rows, deadline_ts=deadline) | to_json }}
+{% else %}
+{{ {'message': 'Tesla-Fallback-Vorschau ungültig oder abgelaufen.', 'rows': []} | to_json }}
+{% endif %}
+{% endif %}
+{%- endmacro %}
+
+{% macro tesla_soc_pair(report, clock) -%}
+{% set soc = report.get('soc') if report is mapping else none %}
+{% set observed = fallback_time(report.get('observed_at') if report is mapping else none) | from_json %}
+{% set valid = observed is not none and observed <= clock
+ and soc is number and soc is not boolean and is_number(soc) and 0 <= soc <= 100 %}
+{{ ({'soc': soc, 'observed': observed} if valid else none) | to_json }}
+{%- endmacro %}
+
+{% macro ev_fallback(status_ok, status_attrs, clock) -%}
+{% set ev = read_ev_fallback(status_ok, status_attrs, clock) | from_json %}
+{% set preview = status_attrs.get('ev_fallback_preview') %}
+{% set preview = preview if status_ok and preview is mapping else {} %}
+{% set state = preview.get('state') %}
+{% set awaiting = fallback_time(preview.get('awaiting_soc_until')) | from_json %}
+{% set deadline = fallback_time(preview.get('deadline')) | from_json %}
+{% set waiting_for_fleet = state == 'WAITING_FOR_SOC' and awaiting is not none
+ and clock < awaiting <= clock + 600 and (deadline is none or awaiting <= deadline) %}
+{% set measurement = tesla_soc_pair(preview.get('last_soc_report'), clock) | from_json %}
+{% if measurement is none %}
+{% set legacy = {'soc': preview.get('vehicle_soc'), 'observed_at': preview.get('soc_observed_at')} %}
+{% set measurement = tesla_soc_pair(legacy, clock) | from_json %}
+{% endif %}
+{% if measurement is none %}
+Tesla-Ladestand: unbekannt · Messzeit unbekannt.
+{% else %}
+{% set age = clock - measurement.observed %}
+{% set age_label = (age / 60) | int ~ ' Min.' if age >= 60 else (age | int) ~ ' s' %}
+Tesla-Ladestand: {{ measurement.soc }} % · Messzeit {{ berlin_time(measurement.observed, true) }} · {{ age_label }} alt.
+{% if age > 600 %}
+
+Letzter bekannter Ladestand. Seitdem liegt kein neuer Fleet-Messwert vor.
+{% endif %}
+{% endif %}
+
+{% if waiting_for_fleet %}
+Warte auf den ersten Tesla-Fleet-Messwert nach dem Einstecken. Bei wachem Tesla fragt Home Assistant etwa alle 10 Minuten ab. Wenn das Fahrzeug schläft, kann es länger dauern.
+{% elif ev.get('message') %}
+{{ ev.message }}
+{% else %}
+{% if ev.state == 'FALLBACK' %}
+**Zusätzliche Intervalle über Wunschpreis**
+{% elif ev.state == 'PARTIAL' %}
+**Teilplan. Ziel-SoC bis zur Frist voraussichtlich nicht erreichbar.**
+{% else %}
+**Vorschlag innerhalb des Wunschpreises**
+{% endif %}
+
+Planungsvorschau für das Ladefenster ab Einstecken.
+
+Ziel {{ ev.target_soc }} % bis {{ berlin_time(ev.deadline_ts, true) }}.
+
+Geplant **{{ '%.3f' | format(ev.planned_kwh) }} kWh** von {{ '%.3f' | format(ev.required_kwh) }} kWh Bedarf. Fehlmenge {{ '%.3f' | format(ev.missing_kwh) }} kWh.
+
+Über Wunschpreis {{ '%.3f' | format(ev.above_cap_kwh) }} kWh · geschätzte Kosten {{ '%.2f' | format(ev.cost_eur) }} EUR.
+{% if ev.rows %}
+
+| Start (Berlin) | Ende (Berlin) | EUR/kWh | kWh | Preisgrenze |
+| --- | --- | ---: | ---: | --- |
+{% for row in ev.rows %}
+| {{ berlin_time(row.start, true) }} | {{ berlin_time(row.end, true) }} | {{ '%.6f' | format(row.price) }} | {{ '%.3f' | format(row.energy) }} | {{ '**über Wunschpreis**' if row.above else 'bis Wunschpreis' }} |
 {% endfor %}
 {% endif %}
 {% endif %}
@@ -152,6 +320,8 @@ Hausakku-Vorschau ungültig oder abgelaufen.
 {% set status_attrs = status_state.attributes if status_state is defined and status_state is not none else {} %}
 {% if view == 'house_battery' %}
 {{ house_battery(status_ok, status_attrs, clock) }}
+{% elif view == 'ev_fallback' %}
+{{ ev_fallback(status_ok, status_attrs, clock) }}
 {% else %}
 {% set p = namespace(data={}) %}
 {% for key in ['schema_version', 'status', 'reason', 'created_at', 'valid_until',
@@ -388,6 +558,8 @@ Shadow schlägt EV-Ladung vor. Die ESS-Regelung bleibt beim bestehenden Regler.
 Strompreise nicht verfügbar oder veraltet.
 {% else %}
 {% set day = local_now.date() + timedelta(days=day_offset) %}
+{% set house = read_house_battery(status_ok, status_attrs, clock) | from_json %}
+{% set fallback = read_ev_fallback(status_ok, status_attrs, clock) | from_json %}
 {% set table = namespace(rows=[]) %}
 {# Include the published current total only during its half-open tariff slot. #}
 {% for index in range(-1, prices | length) %}
@@ -421,15 +593,44 @@ Strompreise nicht verfügbar oder veraltet.
 {% else %}
 {% set labels = 'Kein ausführbarer Vorschlag' if infeasible else 'Keine Ladung vorgeschlagen' %}
 {% endif %}
+{% if (comparison_ready or infeasible) and slot < deadline_ts < slot_end %}
+{% set labels = labels ~ ' · ab ' ~ berlin_time(deadline_ts) ~ ' außerhalb des Planungsfensters' %}
+{% endif %}
+{% set alternative = namespace(labels=[]) %}
+{% for cycle in fallback.rows %}
+{% set start = [cycle.start, slot] | max %}
+{% set end = [cycle.end, slot_end] | min %}
+{% if start < end %}
+{% set label -%}
+**Tesla-Fallback** {{ berlin_time(start) }} – {{ berlin_time(end) }}{% if cycle.above %} · über Wunschpreis{% endif %}
+{%- endset %}
+{% set alternative.labels = alternative.labels + [label] %}
+{% endif %}
+{% endfor %}
+{% if alternative.labels %}
+{% set labels = (labels ~ ' / ' if proposal.labels else '') ~ alternative.labels | join(' / ') %}
+{% endif %}
+{% set house_label = 'Nicht verfügbar' %}
+{% if house.state == 'PLANNED' %}
+{% set house_start = [house.times.start, slot] | max %}
+{% set house_end = [house.times.end, slot_end] | min %}
+{% set house_label -%}
+{% if house_start < house_end -%}
+**Mindest-SoC {{ house.target_min_soc }} %**{% if house_start != slot or house_end != slot_end %} · {{ berlin_time(house_start) }} – {{ berlin_time(house_end) }}{% endif %}
+{%- else -%}—{%- endif %}
+{%- endset %}
+{% elif house.state in ['TARGET_ALREADY_MET', 'MIN_SOC_ALREADY_AT_TARGET', 'NO_CHEAP_WINDOW'] %}
+{% set house_label = '—' %}
+{% endif %}
 {% set row -%}
-| {{ '**Aktuell** ' if current else '' }}{{ berlin_time(slot) }} – {{ berlin_time(slot_end) }} | {{ '%.6f' | format(price) }} | {{ labels }}{% if (comparison_ready or infeasible) and slot < deadline_ts < slot_end %} · ab {{ berlin_time(deadline_ts) }} außerhalb des Planungsfensters{% endif %} |
+| {{ '**Aktuell** ' if current else '' }}{{ berlin_time(slot) }} – {{ berlin_time(slot_end) }} | {{ '%.6f' | format(price) }} | {{ labels }} | {{ house_label }} |
 {%- endset %}
 {% set table.rows = table.rows + [row] %}
 {% endif %}
 {% endfor %}
 {% if table.rows %}
-| Zeit (Berlin) | Tibber EUR/kWh | Node-RED-Vorschlag |
-| --- | ---: | --- |
+| Zeit (Berlin) | Tibber EUR/kWh | Tesla-Vorschlag | Hausakku-Vorschlag |
+| --- | ---: | --- | --- |
 {{ table.rows | join('\n') }}
 {% else %}
 {{ 'Heute keine bevorstehenden Preisintervalle.' if day_offset == 0 else 'Für morgen sind noch keine Preisintervalle veröffentlicht.' }}

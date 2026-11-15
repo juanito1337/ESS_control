@@ -5,13 +5,16 @@ zeigt **Preise & Ladeplan** je Tibber-Zeitfenster den Preis und die zeitlich
 passende Ladeempfehlung. Die Karte **Hausakku** zeigt
 die geplante Anhebung und den Rücksetzzeitpunkt. Tatsächliche Ladevorgänge
 stehen im **Verlauf**.
+**Ladepreisgrenzen** nimmt Tesla- und Hausakku-Grenzen in ct/kWh an.
+Unter **Tesla-Fallback einstellen** stellst du Ziel, Zeitfenster und
+die nutzbare Akkukapazität ein. Node-RED speichert und bestätigt die Werte.
 Die Wallbox und das ESS laufen während der Beobachtung mit ihren bestehenden
 Reglern.
 
 ## Node-RED gemeinsam aktualisieren
 
 1. Den aktiven Shadow-Tab und die gesamte Node-RED-Konfiguration samt
-   Credentials privat sichern. Beide Session-Dateien und vorhandene
+   Credentials privat sichern. Beide Session- und beide Preis-Settings-Dateien und vorhandene
    Recovery-Audits erhalten. Aktuelle Dienste und die Werte im Block
    **LOCAL CONFIG** dokumentieren.
 2. **Bei passendem installierten Graphen** aktualisieren wir die Shadow-Nodes
@@ -68,8 +71,10 @@ Im Function-Node **LOCAL CONFIG: non-secret site limits** nur das Objekt
 | `GRID_PHASE_LIMIT_A` | Drei zulässige Phasenströme in A |
 | `GRID_PHASE_RESERVE_A` | Drei freigehaltene Phasenströme in A |
 
-Im selben Block legst du die Preisgrenzen unabhängig voneinander fest.
-Die Eingabe verwendet EUR/kWh und einen Dezimalpunkt.
+Im selben Block stehen die anfänglichen Preisgrenzen. Die Startwerte verwenden
+EUR/kWh und einen Dezimalpunkt. Nach der Einrichtung änderst du die beiden
+Grenzen in Home Assistant unter **Preise & Ladeplan → Ladepreisgrenzen** in
+ct/kWh, beispielsweise `30`.
 
 | Feld | Eingabe |
 | --- | --- |
@@ -79,9 +84,11 @@ Die Eingabe verwendet EUR/kWh und einen Dezimalpunkt.
 
 Den vorhandenen Tibber-Token im **Tibber HTTPS**-Node in das lokale
 Bearer-Tokenfeld eintragen. Beide MQTT-Ausgänge nutzen denselben lokalen
-Broker. Zugangsdaten im lokalen Broker-Dialog eintragen und die
-Publish-Rechte auf die Shadow-Topics prüfen. Home Assistant liest die
-vorhandenen Topics mit seiner MQTT-Integration.
+Broker. Den vorhandenen Broker samt Zugangsdaten beibehalten. Die vollständige
+MQTT-Rechtevorlage für die sechs Einstellungen und den Tesla-SoC steht in
+**Node-RED/ESS_SHADOW.md**. Bestehende Preisgrenzen bleiben erhalten. Nach der
+ersten Einstellungsänderung liest die alte Flow-Version das neue Journalformat
+nicht; für eine Rückkehr die zuvor gesicherten Einstellungsdateien verwenden.
 
 ## Home Assistant aktualisieren
 
@@ -92,10 +99,40 @@ vorhandenen Topics mit seiner MQTT-Integration.
    Raw-Konfigurationseditor des ESS-Shadow-Dashboards übernehmen. Bei einem
    angepassten Dashboard die Ansicht `ess-shadow-preise` und die
    gewünschten Karten gezielt ersetzen.
-3. Das bereits installierte MQTT-Paket kann weiterverwendet werden. Bei der
-   Ersteinrichtung die Paketdatei unter
+3. Die aktualisierte Paketdatei unter
    `Home-Assistant/config/packages/ess_shadow.yaml` nach `/config/packages/`
-   kopieren und nach **Home-Assistant/README.md** einbinden.
+   kopieren. Die HA-Konfiguration prüfen und Home Assistant neu starten,
+   damit die MQTT-Eingabefelder angelegt werden. Bei der Ersteinrichtung
+   das Paket nach **Home-Assistant/README.md** einbinden.
+
+## Tesla-Ladestand und Ausweichvorschau einrichten
+
+1. Den Tesla mit dem WLAN verbinden, damit er am Stellplatz Internet hat.
+   In Home Assistant die offizielle [Tesla-Fleet-Integration](https://www.home-assistant.io/integrations/tesla_fleet/)
+   einrichten. Benötigt wird der Zugriff auf die Fahrzeuginformationen; dieses
+   Paket verwendet weder Standort noch Fahrzeugbefehle. Erst prüfen, ob der
+   richtige Tesla mit der Entität **Battery level** erscheint.
+2. Die automatische Bridge in **Home-Assistant/config/custom_components**
+   nach `/config/custom_components` kopieren und nach deren Anleitung
+   konfigurieren. Sie liest die bestehenden Fleet-Daten aus Home Assistant
+   und sendet den Fahrzeugwert mit dessen ursprünglicher Messzeit per MQTT.
+   Sie stellt keine eigene Anfrage an Tesla und weckt das Auto nicht.
+3. Optional erlaubt **Home-Assistant/config/packages/tesla_soc_bridge.example.yaml**
+   die einmalige manuelle Meldung eines gerade in der Tesla-App abgelesenen
+   Ladestands über die gleichnamige Karte.
+4. In **Preise & Ladeplan → Tesla-Fallback einstellen** das Ziel (Vorgabe 50 %),
+   die Frist ab Anstecken (Vorgabe 6 h) und die bekannte nutzbare
+   Akkukapazität wählen und die Vorschau aktivieren. Bei einem Neustart
+   mit bereits verbundenem Auto ist der Zeitpunkt unbekannt; erst ein vom
+   Flow beobachteter Wechsel von abgesteckt zu angesteckt erfasst die Frist.
+
+Aus Ziel und aktuellem Tesla-SoC schätzt der Flow die nötige Netzenergie
+mit 90 % Ladewirkungsgrad. Er belegt zuerst die günstigsten Slots und
+verwendet oberhalb des Wunschpreises nur die noch fehlende Menge, ohne zweite
+Preisgrenze. Fehlen veröffentlichte Preise, frische Fahrzeugdaten oder genug
+Ladeleistung, zeigt die Karte den Grund bzw. die fehlende Energiemenge.
+Die Tabelle markiert Fenster über dem Wunschpreis; Standardplan und
+Hausakku-Vorschau bleiben getrennt. Der Ausweichplan schaltet nichts.
 
 ## Bei der ersten Beobachtung
 

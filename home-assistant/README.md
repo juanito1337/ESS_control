@@ -1,6 +1,7 @@
 # ESS Shadow in Home Assistant
 
-Native Anzeige für **Home Assistant 2026.11**, Zeitzone **Europe/Berlin**.
+Native Anzeige und Ladepreis-Einstellungen für **Home Assistant 2026.11**,
+Zeitzone **Europe/Berlin**.
 Die Hauptansicht zeigt Überblick, Ladeplanung, 24-h-Istverlauf und Diagnose.
 Die Ansicht **Preise & Ladeplan** zeigt veröffentlichte Tibber-Preise
 und die dazu passenden Ladeempfehlungen für heute und morgen. Der Hausakku
@@ -8,13 +9,86 @@ hat eine eigene Mindest-SoC-Vorschau mit Preisgrenze, Anhebung und Rückkehr
 zum eingestellten Mindest-SoC. Die Anzeige verwendet native Home-Assistant-Karten. Shadow schlägt
 Ladeintervalle vor und die bestehenden Regler steuern die Anlage.
 
+## Ladepreisgrenzen einstellen
+
+In **Preise & Ladeplan → Ladepreisgrenzen** stehen die Eingabefelder
+**Maximaler Ladepreis Tesla** und **Maximaler Ladepreis Hausakku**.
+Die Eingabe erfolgt in **ct/kWh**, beispielsweise `30` für 30 ct/kWh.
+Beide Felder erlauben Werte von −100 bis 200 in Schritten von 0,1 ct/kWh.
+
+Eine Eingabe sendet die gewünschte Preisgrenze per MQTT an Node-RED. Das Feld
+zeigt den neuen Wert, sobald Node-RED ihn geprüft, gespeichert und bestätigt hat.
+Die Bestätigung wird beim Broker gespeichert und nach einem HA-Neustart erneut
+zugestellt. Die übernommenen Werte aktualisieren die Ladeempfehlungen. Der
+Wallbox-Test benötigt weiterhin seine manuelle Freigabe am Node-RED-Editor.
+
+Für das Update das MQTT-Paket, die Makrodatei und das Dashboard übernehmen.
+Nach der Konfigurationsprüfung HA neu starten. Der Cerbo braucht den
+zugehörigen Shadow-Stand. Falls die Eingabefelder nicht verfügbar sind, dessen
+Verbindung und die MQTT-Rechte prüfen. Die Preis-Eingabe ist auch bei gesperrter
+EV-Ladebilanz verfügbar.
+
+## Tesla-Fallback einstellen
+
+Unter **Preise & Ladeplan → Tesla-Fallback einstellen** stehen der Schalter
+für die Vorschau, die Zeit ab dem Einstecken (Standard 6 Stunden), der
+gewünschte Mindest-SoC (Standard 50 %) und die nutzbare Tesla-Akkukapazität.
+Bei `0 kWh` wartet die Vorschau auf die Kapazitätsangabe. Sie benötigt zusätzlich
+einen aktuellen Tesla-SoC und einen beobachteten Einsteckzeitpunkt. Der Schalter
+ist standardmäßig aus und betrifft ausschließlich die Planungsvorschau.
+Der Wunschpreis entspricht der Tesla-Preisgrenze. Falls günstige Intervalle
+für das Ladeziel nicht reichen, weist die Vorschau die zusätzlich angesetzten
+Intervalle über dem Wunschpreis und die geschätzten Kosten aus. Auch diese
+Einstellungen werden erst nach Bestätigung durch Node-RED angezeigt.
+
+Tesla Fleet fragt ein waches Fahrzeug standardmäßig alle zehn Minuten ab. Nach
+dem Einstecken wartet die Vorschau auf einen passenden Tesla-Messwert. Das
+Ladefenster läuft bereits ab dem Einstecken. Die Vorschau zeigt den Zeitpunkt des
+letzten verwendeten Messwerts und kennzeichnet Werte, die älter als zehn Minuten
+sind, als Grundlage einer Schätzung. Ein neuerer Messwert löst eine Neuberechnung
+aus. [Tesla-Fleet-Dokumentation](https://www.home-assistant.io/integrations/tesla_fleet/#data-updates)
+
+### Tesla-SoC melden
+
+Für die manuelle Variante das [optionale Paket](tesla-soc-bridge.example.yaml)
+als `packages/tesla_soc_bridge.yaml` einbinden. Danach erscheint unter
+**Preise & Ladeplan** die Karte
+**Tesla-SoC manuell melden**.
+Nach dem Einstecken den aktuellen Ladestand aus der Tesla-App eintragen und
+**Messwert senden** drücken. Die Meldung liefert Telemetrie für die Vorschau.
+Nach dem Senden steht die Eingabe wieder auf `−1` (leer).
+
+Für eine automatische Fahrzeugabfrage siehe
+[Tesla-Ladestand automatisch an den Ladeplan melden](custom_components/ess_tesla_soc/README.md).
+Die Komponente wird unter `config/custom_components/ess_tesla_soc` eingerichtet.
+
+## MQTT-Rechte für Einstellungen
+
+Die bestehende MQTT-Verbindung von HA benötigt zusätzlich Leserechte auf
+`ess_control/cerbo/settings/state` sowie Schreibrechte auf die Einstellungsthemen.
+
+```text
+ess_control/cerbo/settings/ev_max_price_ct_per_kwh/set
+ess_control/cerbo/settings/house_battery_max_price_ct_per_kwh/set
+ess_control/cerbo/settings/ev_fallback_enabled/set
+ess_control/cerbo/settings/ev_fallback_hours/set
+ess_control/cerbo/settings/ev_fallback_target_soc/set
+ess_control/cerbo/settings/ev_fallback_usable_capacity_kwh/set
+```
+
+Das Paket sendet den einzelnen Zahlenwert oder `true` / `false` mit QoS 1 und
+`retain: false`. Der Cerbo braucht Leserechte auf den sechs genannten Topics und
+Schreibrechte auf `/settings/state`. Bestehende Rechte anderer Integrationen
+beim Anpassen der Broker-ACLs berücksichtigen.
+
 ## Einmalig einrichten – gemeinsam beaufsichtigt
 
 1. HA-Konfiguration sichern. Die **bestehende MQTT-Integration** muss die Topics
    `ess_control/cerbo/status`, `/plan` und `/availability` bereits lesen dürfen.
    Vorhandene `homeassistant:`, `packages:`, `mqtt:` und `recorder:`-Einstellungen
    prüfen und ergänzen, niemals durch diese Anleitung ersetzen oder doppelt
-   anlegen. Das Paket enthält nur zusätzliche Sensoren und zwei Recorder-Ausnahmen.
+   anlegen. Das Paket ergänzt Sensoren, Einstellungen und zwei Recorder-Ausnahmen.
+   Die zusätzlichen MQTT-Rechte stehen oben.
 2. [ess-shadow-package.yaml](ess-shadow-package.yaml) als
    **`config/packages/ess_shadow.yaml`** kopieren. `config` meint das Verzeichnis
    mit `configuration.yaml` (oft `/config`). Bei bereits vorhandenem
@@ -50,7 +124,7 @@ Ladeintervalle vor und die bestehenden Regler steuern die Anlage.
    mit der nativen Aktion `homeassistant.reload_custom_templates` neu laden;
    die Karten übernehmen sie bei der nächsten Aktualisierung. Diese Wartungsaktion
    gehört nicht ins Dashboard und steuert die Anlage nicht.
-5. In HA die **acht tatsächlichen Entity-IDs** prüfen. `default_entity_id` ist nur
+5. In HA die **tatsächlichen Entity-IDs** prüfen. `default_entity_id` ist nur
    ein Vorschlag für die erste Anlage; Kollisionen oder Umbenennungen können
    andere IDs erzeugen. Nicht mit alten Discovery-Sensoren verwechseln:
 
@@ -59,6 +133,11 @@ Ladeintervalle vor und die bestehenden Regler steuern die Anlage.
    sensor.ess_shadow_process         sensor.ess_shadow_ev_power
    sensor.ess_shadow_session_energy  sensor.ess_shadow_battery_soc
    sensor.ess_shadow_min_soc         sensor.ess_shadow_current_price
+   number.ess_shadow_ev_max_price    number.ess_shadow_house_max_price
+   switch.ess_shadow_ev_fallback_enabled
+   number.ess_shadow_ev_fallback_hours
+   number.ess_shadow_ev_fallback_target_soc
+   number.ess_shadow_ev_fallback_usable_capacity_kwh
    ```
 
    Abweichende IDs in der kopierten Makrodatei (drei Brücken/Prozess-Zuordnungen),
@@ -70,7 +149,9 @@ Ladeintervalle vor und die bestehenden Regler steuern die Anlage.
    bestehenden Namen/Pfad nicht übernehmen. Dessen Raw-Konfigurationseditor öffnen
    und den gesamten Inhalt von [ess-shadow-dashboard.yaml](ess-shadow-dashboard.yaml)
    einfügen. Kein vorhandenes Dashboard ersetzen. Erwartete Werte, IDs, Einheiten,
-   Quellenalter und unbekannte Werte gemeinsam prüfen; weiterhin keine Steuerung.
+   Quellenalter und unbekannte Werte gemeinsam prüfen. Die zwei Karten für
+   Einstellungen ändern die Planungsparameter. Die übrigen Karten zeigen Messdaten
+   und Vorschläge.
 
 Ältere HA-Versionen sind nicht zugesichert: zuerst Konfiguration und native
 Sections-/Makrounterstützung prüfen. Falls `default_entity_id` dort nicht
@@ -97,9 +178,12 @@ Plan. Beim Wechsel kann HA kurz auf die passende Meldung warten. Aktualisierung 
 dem 10-s-Status; die Oberfläche ist kein präziser Timer oder Steuerungsschutz.
 
 In **Preise & Ladeplan** stehen das laufende und die kommenden veröffentlichten
-Zeitfenster mit Berliner Uhrzeit und Gesamtpreis in EUR/kWh. Markierte
-Ladeempfehlungen zeigen die tatsächliche Überschneidung von Preis- und
-Planintervall sowie die geplante Leistung. Die Liste verwendet das
+Zeitfenster mit Berliner Uhrzeit und Gesamtpreis in EUR/kWh. Die Spalten
+**Tesla-Vorschlag** und **Hausakku-Vorschlag** zeigen getrennt, welches
+Preisintervall zu welchem Plan gehört. Die Tesla-Spalte zeigt die geplante
+Leistung sowie Fallback-Intervalle mit Kennzeichnung bei Überschreitung des
+Wunschpreises. Die Hausakku-Spalte zeigt den vorgeschlagenen Mindest-SoC und bleibt
+auch bei gesperrtem Tesla-Plan auswertbar. Die Liste verwendet das
 Tibber-Raster von 15 oder 60 Minuten. Sobald Tibber die Preise für morgen
 liefert, kommen sie bei einer der regulären Abfragen hinzu. Der aktuelle
 Preis steht weiter im Überblick. Die Preisliste ist auch bei abgestecktem
@@ -122,14 +206,15 @@ fehlenden Ladebedarf.
    [Shadow-Anleitung](../ESS_SHADOW.md#4-nur-das-shadow-artefakt-importieren-und-alle-eingänge-wählen).
    Das [Paket](../docs/ESS-SHADOW-PAKET.md) enthält die Reihenfolge und die
    optionale Offline-Übernahme der Victron-Dienstzuordnungen.
-2. Die aktualisierte [Makrodatei](custom_templates/ess_shadow.jinja) nach
-   `/config/custom_templates/ess_shadow.jinja` kopieren und mit
-   `homeassistant.reload_custom_templates` laden. Das bestehende MQTT-Paket
-   und die Entity-IDs gelten weiter.
-3. Im Raw-Konfigurationseditor des ESS-Shadow-Dashboards die Ansicht
-   `ess-shadow-preise` aus dem [Dashboard-YAML](ess-shadow-dashboard.yaml)
-   unter `views` ergänzen. Bei einem unveränderten Dashboard kann das ganze
-   Dashboard-YAML übernommen werden.
+2. Die bisherige MQTT-Paketdatei und Makrodatei sichern. Das aktualisierte Paket
+   nach `/config/packages/ess_shadow.yaml` und die
+   [Makrodatei](custom_templates/ess_shadow.jinja) nach
+   `/config/custom_templates/ess_shadow.jinja` kopieren. Die vorhandene Einbindung
+   in `configuration.yaml` beibehalten. Konfiguration prüfen und HA neu starten.
+3. Im Raw-Konfigurationseditor des ESS-Shadow-Dashboards die aktuelle Konfiguration
+   sichern. Die Ansicht `ess-shadow-preise` durch die entsprechende Ansicht aus dem
+   [Dashboard-YAML](ess-shadow-dashboard.yaml) ersetzen. Bei einem unveränderten
+   Dashboard kann das ganze Dashboard-YAML übernommen werden.
 
 ## Prüfung und Entfernen
 
@@ -155,6 +240,7 @@ MQTT-Integration, Recorder-Regeln, Discovery-Entitäten und Node-RED beibehalten
 
 Offizielle Grundlagen: [Pakete](https://www.home-assistant.io/docs/configuration/packages/),
 [MQTT-Sensoren](https://www.home-assistant.io/integrations/sensor.mqtt/),
+[MQTT-Zahleneingaben](https://www.home-assistant.io/integrations/number.mqtt/),
 [native Makros und Reload](https://www.home-assistant.io/docs/templating/custom-templates/),
 [Markdown-Abhängigkeiten](https://www.home-assistant.io/dashboards/markdown/),
 [Sections](https://www.home-assistant.io/dashboards/sections/),

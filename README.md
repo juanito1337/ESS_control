@@ -46,6 +46,10 @@ und keine Freigabe für unbeaufsichtigtes Laden.
 
 Das native passive [Home-Assistant-Dashboard samt kurzer Einrichtung](home-assistant/README.md) zeigt Überblick, Ladeplanung, Verlauf und Diagnose. Im Reiter **Preise & Ladeplan** stehen Tibber-Tarife und vorgeschlagene Ladefenster nebeneinander. [Paket und Update](docs/ESS-SHADOW-PAKET.md).
 
+Für einen beaufsichtigten Versuch an der Victron-Wallbox gibt es die separate
+Importdatei [flows-wallbox-test.json](flows-wallbox-test.json) und die
+[Schrittfolge für Einrichtung, Start und Stopp](WALLBOX_TEST.md).
+
 ## Eigenständiger Cerbo-GX-Testflow
 
 Für einen beaufsichtigten Test auf dem Cerbo GX mit Venus OS Large gibt es

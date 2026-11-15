@@ -1,4 +1,4 @@
-"""Contract and behavioral tests of the shipped read-only MQTT package.
+"""Contract and behavioral tests of the shipped MQTT display sensors.
 
 These render the actual YAML templates with a deliberately limited HA model;
 they do not validate an installed Home Assistant or simulate MQTT delivery.
@@ -60,9 +60,9 @@ class MqttPackageTests(unittest.TestCase):
         for name, sensor in self.by_name.items():
             self.assertEqual(sensor["default_entity_id"], f"sensor.ess_shadow_{name}")
 
-    def test_only_subscriptions_and_targeted_recorder_exclusion(self):
+    def test_sensors_only_subscribe_and_recorder_exclusion_remains_targeted(self):
         self.assertEqual(set(self.package), {"mqtt", "recorder"})
-        self.assertEqual(set(self.package["mqtt"]), {"sensor"})
+        self.assertEqual(set(self.package["mqtt"]), {"sensor", "number", "switch"})
         allowed = {
             "name", "unique_id", "default_entity_id", "state_topic", "value_template",
             "json_attributes_topic", "json_attributes_template", "expire_after",

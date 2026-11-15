@@ -60,15 +60,160 @@ class FuturePricesTests(unittest.TestCase):
     def test_native_price_view_subscribes_to_price_and_plan(self):
         self.assertEqual(self.view.get('title'), 'Preise & Ladeplan')
         self.assertEqual(self.view.get('type'), 'sections')
-        self.assertEqual(set(self.cards), {'Planstatus', 'Hausakku', 'Heute', 'Morgen'})
+        self.assertEqual(set(self.cards), {'Planstatus', 'Hausakku', 'Tesla-Fallback', 'Wallbox-Test', 'Heute', 'Morgen'})
         self.assertEqual(self.cards['Hausakku']['entity_id'], [STATUS])
+        self.assertEqual(self.cards['Tesla-Fallback']['entity_id'], [STATUS])
+        self.assertEqual(self.cards['Wallbox-Test']['entity_id'], [STATUS])
         for title in ('Planstatus', 'Heute', 'Morgen'):
             self.assertEqual(self.cards[title]['entity_id'], [STATUS, PLAN])
-        summary, house, today, tomorrow = self.view['sections']
+        editors, summary, house, fallback, today, tomorrow = self.view['sections']
+        self.assertEqual(editors['cards'][0]['title'], 'Ladepreisgrenzen')
+        self.assertEqual({row['entity'] for row in editors['cards'][1]['entities']}, {
+            'switch.ess_shadow_ev_fallback_enabled', 'number.ess_shadow_ev_fallback_hours',
+            'number.ess_shadow_ev_fallback_target_soc', 'number.ess_shadow_ev_fallback_usable_capacity_kwh',
+        })
+        self.assertEqual([card['title'] for card in fallback['cards']], ['Tesla-Fallback', 'Wallbox-Test'])
         self.assertEqual([section['cards'][0]['title'] for section in (summary, house, today, tomorrow)],
                          ['Planstatus', 'Hausakku', 'Heute', 'Morgen'])
         self.assertTrue(all(section.get('column_span', 1) == 1 for section in (summary, house)))
         self.assertTrue(all(section.get('column_span') == 2 for section in (today, tomorrow)))
+
+    def test_wallbox_test_explains_stop_reason_and_uses_local_report_time(self):
+        status = fixture()
+        for phase, reason, phase_text, reason_text in (
+            ('STOPPING', 'VEHICLE_STOPPED', 'Stopp wird geprüft', 'haben den Ladevorgang vorzeitig beendet'),
+            ('RECOVERY', 'CHARGING_NOT_CONFIRMED', 'Manuelle Prüfung erforderlich', 'Ladestart wurde nicht bestätigt'),
+            ('STOPPING', 'GRID_LIMIT', 'Stopp wird geprüft', 'Netz- oder Phasengrenze erreicht'),
+            ('STOPPING', 'WALLBOX_TEST_LIMIT', 'Stopp wird geprüft', 'Stromgrenze des Wallbox-Tests erreicht'),
+            ('STOPPING', 'PRICE_UNAVAILABLE_OR_TOO_HIGH', 'Stopp wird geprüft', 'liegt über der Preisgrenze'),
+            ('RECOVERY', 'IO_ERROR', 'Manuelle Prüfung erforderlich', 'Fehler beim Datenaustausch'),
+            ('RECOVERY', 'STOP_NOT_CONFIRMED', 'Manuelle Prüfung erforderlich', 'Ladestopp wurde nicht bestätigt'),
+            ('IDLE', 'TEST_DURATION_REACHED', 'Test im Ruhezustand', 'Vorgesehene Testdauer erreicht'),
+            ('IDLE', 'MANUAL_STOP', 'Test im Ruhezustand', 'Stopp manuell ausgelöst'),
+            ('IDLE', 'USER_STOP', 'Test im Ruhezustand', 'Stopp manuell ausgelöst'),
+        ):
+            with self.subTest(phase=phase, reason=reason):
+                status['wallbox_test_result'] = {
+                    'phase': phase, 'reason': reason, 'observed_at': iso(NOW - timedelta(seconds=5)),
+                }
+                rendered = self.render('Wallbox-Test', status)
+                self.assertIn(phase_text, rendered)
+                self.assertIn(reason_text, rendered)
+                self.assertIn('07.11.2026 23:59:45', rendered)
+
+    def test_wallbox_test_waits_for_valid_result_and_never_displays_raw_payload(self):
+        status = fixture()
+        self.assertIn('Noch kein Wallbox-Testbericht verfügbar.', self.render('Wallbox-Test', status))
+        for update in ({'phase': 'RUNNING'}, {'reason': '<script>Rohtext</script>'},
+                       {'observed_at': 'ungültig'}, {'observed_at': iso(NOW + timedelta(seconds=1))}):
+            with self.subTest(update=update):
+                status['wallbox_test_result'] = {
+                    'phase': 'STOPPING', 'reason': 'VEHICLE_STOPPED', 'observed_at': iso(NOW), **update,
+                }
+                rendered = self.render('Wallbox-Test', status)
+                self.assertIn('Noch kein Wallbox-Testbericht verfügbar.', rendered)
+                self.assertNotIn('Rohtext', rendered)
+
+    def test_tesla_fallback_reports_pending_state_and_rejects_expired_slots(self):
+        status = fixture()
+        status['ev_fallback_preview'] = {'state': 'WAITING_FOR_SOC'}
+        self.assertIn('Warte auf Tesla-SoC', self.render('Tesla-Fallback', status))
+        status['ev_fallback_preview'] = {
+            'state': 'FALLBACK', 'plugged_at': '2026-11-07T20:45:00Z',
+            'deadline': '2026-11-08T02:45:00Z', 'valid_until': '2026-11-07T23:05:00Z',
+            'vehicle_soc': 40, 'target_soc': 50, 'required_kwh': 6, 'planned_kwh': 6,
+            'missing_kwh': 0, 'above_cap_kwh': 6, 'cost_eur': 3,
+            'cycles': [{'start': '2026-11-07T23:15:00Z', 'end': '2026-11-07T23:45:00Z',
+                        'price_eur_per_kwh': 0.50, 'energy_kwh': 6, 'above_wish_price': True}],
+        }
+        rendered = self.render('Tesla-Fallback', status)
+        self.assertIn('Tesla-Ladestand: unbekannt · Messzeit unbekannt.', rendered)
+        self.assertNotIn('40 %', rendered)
+        self.assertIn('Ziel 50 %', rendered)
+        self.assertIn('6.000 kWh', rendered)
+        self.assertIn('08.11.2026 00:15', rendered)
+        self.assertIn('über Wunschpreis', rendered)
+        self.assertIn('Tesla-Fallback', self.render('Morgen', status))
+        status['ev_fallback_preview']['soc_observed_at'] = iso(NOW - timedelta(minutes=12))
+        rendered = self.render('Tesla-Fallback', status)
+        self.assertIn('Letzter bekannter Ladestand', rendered)
+        self.assertIn('08.11.2026 00:15', rendered)
+        status['ev_fallback_preview']['valid_until'] = NOW.isoformat()
+        rendered = self.render('Tesla-Fallback', status)
+        self.assertIn('ungültig oder abgelaufen', rendered)
+        self.assertNotIn('00:15', rendered)
+        self.assertIn('Tesla-Ladestand: 40 %', rendered)
+
+    def test_optional_manual_soc_card_requires_both_bridge_entities(self):
+        editors = self.view['sections'][0]['cards']
+        manual = next((card for card in editors if card.get('title') == 'Tesla-SoC manuell melden'), None)
+        self.assertIsNotNone(manual)
+        self.assertEqual(manual['type'], 'entities')
+        self.assertFalse(manual['show_header_toggle'])
+        helper = 'input_number.ess_tesla_soc_manuell'
+        script = 'script.ess_tesla_soc_senden'
+        self.assertEqual(manual['visibility'], [
+            {'condition': 'state', 'entity': helper, 'state_not': ['unknown', 'unavailable']},
+            {'condition': 'state', 'entity': script, 'state': ['off', 'on']},
+        ])
+        self.assertEqual([row['entity'] for row in manual['entities']], [helper, script])
+        self.assertEqual(manual['entities'][1]['action_name'], 'Messwert senden')
+
+    def test_tesla_fallback_explains_initial_fleet_polling_wait(self):
+        status = fixture()
+        status['ev_fallback_preview'] = preview = {
+            'state': 'WAITING_FOR_SOC', 'awaiting_soc_until': iso(NOW + timedelta(minutes=5)),
+        }
+        rendered = self.render('Tesla-Fallback', status)
+        self.assertIn('Tesla-Fleet-Messwert nach dem Einstecken', rendered)
+        self.assertIn('etwa alle 10 Minuten', rendered)
+        self.assertIn('schläft', rendered)
+        for unavailable in (None, 'ungültig', iso(NOW), iso(NOW + timedelta(minutes=11))):
+            with self.subTest(unavailable=unavailable):
+                preview['awaiting_soc_until'] = unavailable
+                self.assertIn('Warte auf Tesla-SoC', self.render('Tesla-Fallback', status))
+
+    def test_tesla_fallback_shows_accepted_soc_and_distinguishes_older_estimate(self):
+        status = fixture()
+        status['ev_fallback_preview'] = preview = {
+            'state': 'TARGET_REACHED', 'vehicle_soc': 60,
+            'soc_observed_at': iso(NOW - timedelta(minutes=10)),
+        }
+        rendered = self.render('Tesla-Fallback', status)
+        self.assertIn('Tesla-Ladestand: 60 %', rendered)
+        self.assertIn('07.11.2026 23:49:50', rendered)
+        self.assertIn('10 Min. alt', rendered)
+        self.assertNotIn('Letzter bekannter Ladestand', rendered)
+        preview['soc_observed_at'] = iso(NOW - timedelta(minutes=12))
+        rendered = self.render('Tesla-Fallback', status)
+        self.assertIn('12 Min. alt', rendered)
+        self.assertIn('Letzter bekannter Ladestand', rendered)
+        self.assertIn('kein neuer Fleet-Messwert', rendered)
+        for unavailable in (None, 'ungültig', iso(NOW + timedelta(seconds=1))):
+            with self.subTest(unavailable=unavailable):
+                preview['soc_observed_at'] = unavailable
+                rendered = self.render('Tesla-Fallback', status)
+                self.assertIn('Mindest-SoC erreicht', rendered)
+                self.assertIn('Tesla-Ladestand: unbekannt · Messzeit unbekannt.', rendered)
+                self.assertNotIn('60 %', rendered)
+
+    def test_tesla_fallback_shows_latest_paired_report_before_disabled_plan(self):
+        status = fixture()
+        status['ev_fallback_preview'] = preview = {
+            'state': 'DISABLED', 'vehicle_soc': 61,
+            'soc_observed_at': iso(NOW - timedelta(minutes=7)),
+            'last_soc_report': {'soc': 59, 'observed_at': iso(NOW - timedelta(minutes=2))},
+        }
+        rendered = self.render('Tesla-Fallback', status)
+        self.assertTrue(rendered.startswith('Tesla-Ladestand: 59 %'))
+        self.assertIn('07.11.2026 23:57:50', rendered)
+        self.assertIn('2 Min. alt', rendered)
+        self.assertIn('Fallback-Vorschau ausgeschaltet', rendered)
+        self.assertNotIn('61 %', rendered)
+        preview['last_soc_report']['observed_at'] = 'ungültig'
+        rendered = self.render('Tesla-Fallback', status)
+        self.assertIn('Tesla-Ladestand: 61 %', rendered)
+        self.assertNotIn('59 %', rendered)
 
     def test_house_proposal_renders_with_ev_ledger_blocked_and_no_ev_plan(self):
         status = house_fixture()
@@ -80,6 +225,48 @@ class FuturePricesTests(unittest.TestCase):
             self.assertIn(text, house)
         self.assertNotIn('kWh', house.replace('EUR/kWh', ''))
         self.assertIn('0.850000 | Plan nicht verfügbar', self.render('Morgen', status))
+
+    def test_tomorrow_marks_house_window_while_tesla_session_is_blocked(self):
+        now = datetime.fromisoformat('2026-11-12T19:11:47+00:00')
+        attrs, states = plan_fixture(now)
+        attrs[STATUS].update(
+            plan_id=attrs[PLAN]['plan_id'], plan_status='PLAN_INVALID',
+            reason='SESSION_RESTART_UNCERTAIN', current_price_eur_per_kwh=0.4013,
+            price_horizon=dict(start='2026-11-12T20:00:00Z', interval_minutes=60,
+                               prices=[0.3696, 0.3610, 0.3397, 0.3447, 0.3442, 0.3365,
+                                       0.3347, 0.3356, 0.3448, 0.3760, 0.4122, 0.4134,
+                                       0.3518, 0.3089, 0.2841, 0.2805, 0.2920, 0.3225],
+                               valid_until=iso(now + timedelta(minutes=5))),
+            house_battery_preview=dict(state='PLANNED', battery_soc=25, baseline_min_soc=24,
+                                       target_min_soc=80, max_price_eur_per_kwh=0.3,
+                                       start='2026-11-13T10:00:00Z', end='2026-11-13T13:00:00Z',
+                                       valid_until=iso(now + timedelta(seconds=10))),
+        )
+        attrs[PLAN].update(status='PLAN_INVALID', reason='SESSION_RESTART_UNCERTAIN',
+                           valid_until=None, cycles=[], deadline='2026-11-13T06:00:00Z')
+        states[PLAN] = 'PLAN_INVALID'
+
+        table = self.render_joined('Morgen', attrs, states, now)
+        self.assertIn('| Zeit (Berlin) | Tibber EUR/kWh | Tesla-Vorschlag | Hausakku-Vorschlag |', table)
+        for slot, price, house in [
+            ('10:00 +0100 – 11:00 +0100', '0.308900', '—'),
+            ('11:00 +0100 – 12:00 +0100', '0.284100', '**Mindest-SoC 80 %**'),
+            ('12:00 +0100 – 13:00 +0100', '0.280500', '**Mindest-SoC 80 %**'),
+            ('13:00 +0100 – 14:00 +0100', '0.292000', '**Mindest-SoC 80 %**'),
+            ('14:00 +0100 – 15:00 +0100', '0.322500', '—'),
+        ]:
+            self.assertIn(f'| {slot} | {price} | Plan nicht verfügbar | {house} |', table.splitlines())
+        self.assertEqual(table.count('**Mindest-SoC 80 %**'), 3)
+
+    def test_tomorrow_hides_invalid_house_markers_and_keeps_tesla_proposals(self):
+        for change in ({'end': '2026-11-07T23:00:00Z'}, {'valid_until': iso(NOW)}):
+            with self.subTest(change=change):
+                attrs, states = joined_fixture()
+                attrs[STATUS]['house_battery_preview'] = dict(house_fixture()['house_battery_preview'], **change)
+                rows = self.render_joined('Morgen', attrs, states).splitlines()[2:]
+                self.assertTrue(rows)
+                self.assertTrue(all(row.endswith('| Nicht verfügbar |') for row in rows))
+                self.assertTrue(any('**Laden vorgeschlagen**' in row for row in rows))
 
     def test_house_active_proposal_and_return_use_berlin_dates(self):
         now = datetime.fromisoformat('2026-10-25T00:15:00+00:00')
@@ -156,11 +343,11 @@ class FuturePricesTests(unittest.TestCase):
         self.assertEqual(self.render('Heute', status), TODAY_EMPTY)
         tomorrow = self.render('Morgen', status)
         self.assertEqual(tomorrow.splitlines(), [
-            '| Zeit (Berlin) | Tibber EUR/kWh | Node-RED-Vorschlag |',
-            '| --- | ---: | --- |',
-            '| 00:00 +0100 – 00:15 +0100 | -0.070000 | Plan nicht verfügbar |',
-            '| 00:15 +0100 – 00:30 +0100 | 0.000000 | Plan nicht verfügbar |',
-            '| 00:30 +0100 – 00:45 +0100 | 0.850000 | Plan nicht verfügbar |',
+            '| Zeit (Berlin) | Tibber EUR/kWh | Tesla-Vorschlag | Hausakku-Vorschlag |',
+            '| --- | ---: | --- | --- |',
+            '| 00:00 +0100 – 00:15 +0100 | -0.070000 | Plan nicht verfügbar | Nicht verfügbar |',
+            '| 00:15 +0100 – 00:30 +0100 | 0.000000 | Plan nicht verfügbar | Nicht verfügbar |',
+            '| 00:30 +0100 – 00:45 +0100 | 0.850000 | Plan nicht verfügbar | Nicht verfügbar |',
         ])
 
     def test_today_only_hourly_prices_and_the_final_current_slot(self):
@@ -272,7 +459,7 @@ class FuturePricesTests(unittest.TestCase):
         attrs[PLAN]['cycles'][0].update(start='2026-10-25T02:15:00+01:00', end='2026-10-25T02:29:00+01:00',
                                        price_eur_per_kwh=0.5)
         rows = self.render_joined('Heute', attrs, states, now).splitlines()
-        self.assertIn('| 02:15 +0200 – 02:30 +0200 | 0.100000 | Keine Ladung vorgeschlagen |', rows)
+        self.assertIn('| 02:15 +0200 – 02:30 +0200 | 0.100000 | Keine Ladung vorgeschlagen | Nicht verfügbar |', rows)
         selected = [row for row in rows if 'Laden vorgeschlagen' in row]
         self.assertEqual(len(selected), 1)
         self.assertIn('02:15 +0100 – 02:29 +0100', selected[0])

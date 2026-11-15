@@ -40,6 +40,7 @@ const telemetry = key => `
 if (!rt || !(msg.error || msg.status?.fill === 'red')) return null;
 rt.inputFaultSerial = (rt.inputFaultSerial || 0) + 1;
 delete rt.samples[${JSON.stringify(key)}];
+${key === 'evStatus' ? 'rt.teslaPlug = null;' : ''}
 flow.set('essShadow', rt);
 return { event: { type: 'TELEMETRY_INVALID' } };
 `;

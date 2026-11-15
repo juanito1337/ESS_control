@@ -1,4 +1,6 @@
 import { buildHouseBatteryPreview } from './house-battery-plan.mjs';
+import { buildTeslaFallbackPreview } from './tesla-fallback.mjs';
+import { sanitizeWallboxTestResult } from './wallbox-test-result.mjs';
 
 const PREFIX = 'ess_control/cerbo';
 const STATES = ['DISCONNECTED', 'CONNECTED', 'CHARGING', 'CHARGED',
@@ -77,7 +79,8 @@ function displayPriceHorizon(tariff, nowMs, maxPriceAgeSeconds) {
 
 /** Pure display projection. Raw input objects and error values never enter payloads. */
 export function buildStatusPayload(input = {}) {
-  const { nowMs, plan, telemetry, tariff, maxPriceAgeSeconds, evMaxPriceEurPerKwh, houseBattery } = input ?? {};
+  const { nowMs, plan, telemetry, tariff, maxPriceAgeSeconds, evMaxPriceEurPerKwh, houseBattery, tesla,
+    wallboxTestResult } = input ?? {};
   const safePlan = object(plan) ? plan : {};
   const telemetryOk = time(nowMs) && validTelemetry(telemetry, nowMs);
   const tariffOk = time(nowMs) && validTariff(tariff, nowMs);
@@ -85,6 +88,7 @@ export function buildStatusPayload(input = {}) {
   const connected = telemetryOk ? telemetry.evcs.connected : null;
   const ev = connected ? telemetry.evcs : null;
   const status = member(safePlan.status, PLAN_STATUSES, 'PLAN_INVALID');
+  const wallboxResult = sanitizeWallboxTestResult(wallboxTestResult, nowMs);
   return {
     schema_version: 1, plan_id: planId(safePlan.planId), observed_at: iso(nowMs),
     availability: telemetryOk && tariffOk && tariff.ok === true && status !== 'PLAN_INVALID' ? 'online' : 'offline',
@@ -107,6 +111,10 @@ export function buildStatusPayload(input = {}) {
     price_age_s: tariffOk ? quantity((nowMs - tariff.fetchedAtMs) / 1000) : null,
     price_horizon: priceHorizon,
     ev_max_price_eur_per_kwh: finite(evMaxPriceEurPerKwh) ? evMaxPriceEurPerKwh : null,
+    ...(wallboxResult ? { wallbox_test_result: wallboxResult } : {}),
+    ...(tesla ? { ev_fallback_preview: buildTeslaFallbackPreview({
+      nowMs, telemetry, tariff, config: tesla.config, settings: tesla.settings, plug: tesla.plug, soc: tesla.soc,
+    }) } : {}),
     house_battery_preview: buildHouseBatteryPreview({
       nowMs, houseBattery, priceHorizon, currentPrice: tariffOk ? tariff.currentPrice : null,
     }),

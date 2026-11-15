@@ -3,9 +3,10 @@
 Diese Anleitung gehört ausschließlich zu [flows-ess-shadow.json](flows-ess-shadow.json).
 Der Tab `Cerbo ESS + EV shadow (READ ONLY)` beobachtet die Anlage, berechnet einen
 Zukunftsplan und veröffentlicht bereinigte Anzeigedaten. Er enthält **null
-Hardware-Writer**, null `victron-output-*`, null `mqtt in` und keine Command-Topics.
+Hardware-Writer** und null `victron-output-*`. MQTT-Eingänge nehmen ausschließlich
+die sechs Einstellungen und die Tesla-Ladestandstelemetrie von Home Assistant an.
 Ein Anstecken verändert weder ESS noch EVCS. Auch ein `PLAN_VALID` führt keine
-Ladung aus. Home Assistant ist ausschließlich Anzeige.
+Ladung aus. Home Assistant zeigt die Vorschau, Preisgrenzen und den getrennten Tesla-Fallback.
 
 **Dynamic ESS darf während dieses Shadow-Betriebs aktiv bleiben.** Bestehende
 Regler behalten die Kontrolle und können unabhängig vom Shadow-Plan laden;
@@ -80,14 +81,21 @@ Abnahme am Ende bleibt vom Betreiber auszufüllen.
 
 ## 3. MQTT-Rechte vor dem Import einrichten
 
-Der Cerbo-Benutzer darf **nur publizieren**, HA/Monitoring darf **nur abonnieren**.
-Keine Subscription des Cerbo, keine Publish-Berechtigung für den Anzeigebenutzer,
-keine Command-, `/set`-, `/start`- oder `/stop`-Topics. Keine globalen Rechte aus
-anderen Rollen oder anonymem Zugriff erben. Folgendes ist eine konkrete
+Der Cerbo publiziert Telemetrie und bestätigte Ladeeinstellungen. Er abonniert
+die sechs Einstellungs-Topics und das Tesla-SoC-Topic. HA darf diese Werte
+publizieren und die Anzeige-Topics lesen. Folgendes ist eine konkrete
 Mosquitto-ACL-Vorlage; die Benutzernamen lokal passend zuordnen:
 
 ```text
 user ess_shadow_cerbo
+topic read ess_control/cerbo/settings/ev_max_price_ct_per_kwh/set
+topic read ess_control/cerbo/settings/house_battery_max_price_ct_per_kwh/set
+topic read ess_control/cerbo/settings/ev_fallback_enabled/set
+topic read ess_control/cerbo/settings/ev_fallback_hours/set
+topic read ess_control/cerbo/settings/ev_fallback_target_soc/set
+topic read ess_control/cerbo/settings/ev_fallback_usable_capacity_kwh/set
+topic read ess_control/cerbo/telemetry/tesla_soc
+topic write ess_control/cerbo/settings/state
 topic write ess_control/cerbo/status
 topic write ess_control/cerbo/plan
 topic write ess_control/cerbo/event
@@ -105,6 +113,14 @@ topic write homeassistant/sensor/ess_control_cerbo_missing_kwh/config
 topic write homeassistant/sensor/ess_control_cerbo_future_cycles/config
 
 user ess_shadow_display
+topic write ess_control/cerbo/settings/ev_max_price_ct_per_kwh/set
+topic write ess_control/cerbo/settings/house_battery_max_price_ct_per_kwh/set
+topic write ess_control/cerbo/settings/ev_fallback_enabled/set
+topic write ess_control/cerbo/settings/ev_fallback_hours/set
+topic write ess_control/cerbo/settings/ev_fallback_target_soc/set
+topic write ess_control/cerbo/settings/ev_fallback_usable_capacity_kwh/set
+topic write ess_control/cerbo/telemetry/tesla_soc
+topic read ess_control/cerbo/settings/state
 topic read ess_control/cerbo/status
 topic read ess_control/cerbo/plan
 topic read ess_control/cerbo/event
@@ -123,13 +139,11 @@ topic read homeassistant/sensor/ess_control_cerbo_future_cycles/config
 ```
 
 Brokerseitig für diese Konten alles andere verweigern. Über die effektive
-Broker-Konfiguration/ACL-Prüfung bestätigen: Cerbo hat keine Leserechte;
-HA/Monitoring hat keine Schreibrechte. Die Anzeige benötigt keine HA-Publikation;
-etwaige zusätzliche MQTT-Funktionen der HA-Installation sind nicht Teil dieser
-Konten. Der Shadow-Flow abonniert auch kein HA-Birth-Topic.
+Broker-Konfiguration/ACL-Prüfung auf diese Topics begrenzen. Weitere MQTT-Funktionen
+der bestehenden HA-Installation beim Anpassen ihrer Konten berücksichtigen.
 
-Für ein dediziertes subscribe-only HA-Konto in der MQTT-Integrations-
-Rekonfiguration auch die standardmäßigen **Birth- und Will-Veröffentlichungen
+Für ein dediziertes HA-Konto mit ausschließlich den oben genannten Rechten in
+der MQTT-Integrations-Rekonfiguration auch die standardmäßigen **Birth- und Will-Veröffentlichungen
 deaktivieren**; sonst passt die HA-Konfiguration nicht zu diesen Rechten.
 Das ist eine Installationseinstellung gemäß der
 [offiziellen HA-MQTT-Dokumentation](https://www.home-assistant.io/integrations/mqtt/).
@@ -214,8 +228,8 @@ Nachricht ab. Bei einem HA-Neustart auf die nächste periodische Publikation war
 ## 5. Lokale Werte und Credentials konfigurieren
 
 1. Im Function-Node `LOCAL CONFIG: non-secret site limits` das Objekt `local`
-   mit den sechs geprüften Anlagenwerten und den gewünschten Preisgrenzen
-   ausfüllen. Die Preisgrenzen verwenden EUR/kWh mit Dezimalpunkt.
+   mit den sechs geprüften Anlagenwerten und den anfänglichen Preisgrenzen
+   ausfüllen. Die Startwerte verwenden EUR/kWh mit Dezimalpunkt.
 
    | Lokaler Wert | Bedeutung und gültige Form |
    | --- | --- |
@@ -228,6 +242,14 @@ Nachricht ab. Bei einem HA-Neustart auf die nächste periodische Publikation war
    | `HOUSE_BATTERY_TARGET_MIN_SOC` | Ziel für die Mindest-SoC-Vorschau, Vorgabe 80 %. |
    | `HOUSE_BATTERY_MAX_PRICE_EUR_PER_KWH` | Separate Preisgrenze für den Hausakku in EUR/kWh. `null` lässt die Vorschau auf die Eingabe warten. |
    | `GRID_PHASE_RESERVE_A` | Array der drei konservativen Reserven `[L1, L2, L3]` in A; je mindestens `0` und kleiner als die zugehörige Grenze. |
+
+   Danach die Preisgrenzen in Home Assistant unter **Preise & Ladeplan →
+   Ladepreisgrenzen** ändern. Dort wird in ct/kWh eingegeben. Node-RED bestätigt
+   den Wert erst nach dem Speichern und exakten Rücklesen. Die Preisdateien
+   `ess-shadow-price-settings-a.json` und `ess-shadow-price-settings-b.json`
+   im Node-RED-Benutzerverzeichnis erhalten. Gespeicherte Werte haben Vorrang
+   vor den lokalen Startwerten. Bei einem Speicherfehler werden die
+   Preis-Eingabefelder und die betroffenen Vorschläge gesperrt.
 
    Gesamt- und Phasenlimit begrenzen den Plan gemeinsam. Ohne ausreichenden
    Headroom für mindestens 6 A je genutzter Phase gibt es keinen Zyklus; bei
@@ -251,8 +273,8 @@ Nachricht ab. Bei einem HA-Neustart auf die nächste periodische Publikation war
    `ess_control/cerbo/availability`, `offline`, QoS 1, retained beibehalten.
 4. Vor Deployment den neuen Tab kontrollieren: alle 13 Servicefelder gewählt,
    Standortwerte und Preisgrenzen geprüft, Credentials lokal gespeichert, keine zusätzlichen Nodes
-   oder Leitungen. Er enthält null Victron-Ausgänge, null MQTT-Eingänge, keinerlei
-   Hardware-Writer oder Command-Topic. Einen lokal konfigurierten Export mit
+   oder Leitungen. Er enthält null Victron-Ausgänge und keinerlei
+   Hardware-Writer. Die MQTT-Eingänge folgen der Liste in Abschnitt 3. Einen lokal konfigurierten Export mit
    Servicekennungen nicht veröffentlichen; Credentials und private Backups bleiben
    lokal. Für Weitergabe ausschließlich das unkonfigurierte Build-Artefakt nehmen.
 
@@ -300,7 +322,7 @@ Nachricht ab. Bei einem HA-Neustart auf die nächste periodische Publikation war
    | Zustand | Bedeutung und Beobachtung |
    | --- | --- |
    | `PLAN_VALID` | Vollständiger gültiger Plan für die verbleibende Zielenergie; `EV_ABSENT` hat keine Zyklen, `EV_TARGET_SATISFIED` benötigt keine weitere Energie. Das bedeutet keine Ausführungsfreigabe. |
-   | `PLAN_PARTIAL` | Gültige günstige Intervalle reichen nur für einen Teil; `missing_kwh` und `INSUFFICIENT_CHEAP_ENERGY` dokumentieren. Kein teurer Fallback. |
+   | `PLAN_PARTIAL` | Gültige günstige Intervalle reichen nur für einen Teil; `missing_kwh` und `INSUFFICIENT_CHEAP_ENERGY` dokumentieren. Der separate, optionale Tesla-Fallback kann Intervalle oberhalb des Wunschpreises zeigen. |
    | `PLAN_INFEASIBLE` | Zum Beispiel `NO_CHEAP_SLOTS`, `INSUFFICIENT_HEADROOM`, `EV_NOT_ACCEPTING_CHARGE` oder blockierter/wechselnder EVCS-Zustand. Keine Zyklen erzwingen. |
    | `PLAN_INVALID` | Konfiguration, Zeit, Pflichttelemetrie, Tarif oder Session-Ledger fehlen/sind unzuverlässig. Festen `reason` prüfen, Ursache lokal beheben und bis dahin keinen nutzbaren Plan annehmen. |
 
@@ -499,10 +521,10 @@ Vor der Unterschrift beide Erhaltungsnachweise abschließen:
 | Alle 13 lokalen Eingänge plausibel und aktuell, Pflichttelemetrie höchstens 30 s alt; Ausfall ergibt `PLAN_INVALID`. | __________ |
 | Tibber aktuell (höchstens 600 s) und lückenlos bis zur 07:00-Werktagsdeadline; fehlende Abdeckung ergibt `PLAN_INVALID`. | __________ |
 | 10-kWh-Periodenziel: beobachtete gelieferte Energie plus vollständiger Plan deckt das Ziel ohne Doppelzählung; Teilplan/Unmöglichkeit und `missing_kwh` sind erklärt. | __________ |
-| Alle EV-Zyklen höchstens zum konfigurierten Preislimit, ganzzahlig mindestens 6 A und innerhalb Gesamt-/Phasengrenzen; kein teurer Fallback. | __________ |
+| Zyklen des Standardplans höchstens zum konfigurierten Preislimit, ganzzahlig mindestens 6 A und innerhalb Gesamt-/Phasengrenzen; teurere Intervalle nur in der optionalen Tesla-Fallback-Vorschau. | __________ |
 | HA zeigt aktuellen Status und alle zukünftigen Zyklen mit Start, Ende, Preis, Strom und kWh; nach Neustart periodische Wiederkehr, nach Ausfall Ablauf. HA bleibt reine Anzeige. | __________ |
 | Neuer Tibber-Token nur im lokalen HTTP-Credential, MQTT-Credentials nur lokal; keine Geheimnisse, Home-/Service-IDs oder Rohfehler in Debug/MQTT. Adminzugang authentifiziert und nicht öffentlich. | __________ |
-| Null Hardware-Writer, null Victron-Ausgänge, null MQTT-Eingänge/Command-Topics im Shadow-Tab; Cerbo publish-only und HA/Monitoring subscribe-only. | __________ |
+| Null Hardware-Writer und Victron-Ausgänge; die MQTT-Eingänge sind ausschließlich für sechs Einstellungen und Tesla-SoC freigegeben. | __________ |
 | ESS-/EVCS-Einstellungen vor/nach Beobachtung unverändert durch den Shadow-Tab; vorhandene externe Regler und deren normales Verhalten dokumentiert. | __________ |
 | Vollständiger Flow-Export mit All-Flow-Backup verglichen: nur vereinbarte Shadow-Ergänzung/-Aktualisierung, alle anderen Tabs/Nodes/Verbindungen/Konfigurationen unverändert; private Konfiguration und deaktivierte Zustände erhalten. | Vorab-Backup: __________; Abschlussexport: __________; Vergleich/Befund: __________ |
 | `sha256sum flows.json flows-cerbo-test.json` nach Beobachtung wiederholt: beide Hashes entsprechen exakt den oben gepinnten Werten und der Vorabprüfung. | Prüfdatum: __________; gespeicherte Ausgabe: __________; Vergleich/Befund: __________ |

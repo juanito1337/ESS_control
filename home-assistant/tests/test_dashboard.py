@@ -68,18 +68,21 @@ class DashboardTests(unittest.TestCase):
         self.assertNotIn('Geplante Energie:', output)
         return output
 
-    def test_native_four_sections_and_only_known_read_only_entities(self):
+    def test_native_sections_and_only_known_display_or_settings_entities(self):
         view = self.dashboard['views'][0]
         self.assertEqual(view['type'], 'sections')
         self.assertEqual([s['cards'][0]['heading'] for s in self.sections],
                          ['Überblick', 'Ladeplanung', 'Verlauf', 'Diagnose'])
-        known = {s['default_entity_id'] for s in yaml.safe_load(
-            (ROOT / 'ess-shadow-package.yaml').read_text())['mqtt']['sensor']}
+        package = yaml.safe_load((ROOT / 'ess-shadow-package.yaml').read_text())['mqtt']
+        sensors = {s['default_entity_id'] for s in package['sensor']}
+        known = sensors | {entity['default_entity_id'] for domain in ('number', 'switch')
+                           for entity in package[domain]}
+        known.update({'input_number.ess_tesla_soc_manuell', 'script.ess_tesla_soc_senden'})
         seen = set()
         def check(node):
             if isinstance(node, dict):
                 if 'type' in node:
-                    self.assertIn(node['type'], ['sections', 'grid', 'heading', 'markdown', 'history-graph'])
+                    self.assertIn(node['type'], ['sections', 'grid', 'heading', 'markdown', 'history-graph', 'entities'])
                 for key, value in node.items():
                     self.assertNotIn(key, ['service', 'perform_action', 'automation', 'script', 'features'])
                     if key in ['entity', 'entity_id']:
@@ -98,7 +101,7 @@ class DashboardTests(unittest.TestCase):
         check(self.dashboard)
         macro = (ROOT / 'custom_templates/ess_shadow.jinja').read_text()
         seen.update(re.findall(r'sensor\.[a-z_]+', macro))
-        self.assertEqual(seen, known)
+        self.assertEqual(seen, sensors)
         self.assertEqual(len(self.markdown), 3)
         for card in self.markdown:
             self.assertIn(STATUS, card['entity_id'])

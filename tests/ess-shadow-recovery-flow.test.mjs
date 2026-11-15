@@ -303,6 +303,8 @@ test('manual controls are local-only and recovery files use dedicated binary pat
   for(const id of ['shadow-recovery-read','shadow-recovery-readback']) {
     const n=graph.find(n=>n.id===id); assert.equal(n.format,''); assert.equal(n.encoding,'none'); assert.equal(n.allProps,true);
   }
-  assert.equal(graph.filter(n=>n.type==='mqtt in'||n.type.startsWith('victron-output')).length,0);
+  assert.equal(graph.filter(n => n.type.startsWith('victron-output')).length, 0);
+  const mqttInputTargets = graph.filter(n => n.type === 'mqtt in').flatMap(n => n.wires.flat());
+  assert.deepEqual(new Set(mqttInputTargets), new Set(['shadow-price-settings', 'shadow-tesla-soc']));
   assert.equal(graph.filter(n=>n.type.startsWith('victron-input')).length,13);
 });

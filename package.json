@@ -6,7 +6,8 @@
     "test": "node --test",
     "build:cerbo-test": "node scripts/build-cerbo-test-flow.mjs",
     "build:ess-shadow": "node scripts/build-ess-shadow-flow.mjs",
-    "build": "npm run build:cerbo-test && npm run build:ess-shadow",
+    "build:wallbox-test": "node scripts/build-wallbox-test-flow.mjs",
+    "build": "npm run build:cerbo-test && npm run build:ess-shadow && npm run build:wallbox-test",
     "verify": "npm run build && npm test"
   }
 }
