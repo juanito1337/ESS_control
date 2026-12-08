@@ -61,7 +61,8 @@ class MqttPackageTests(unittest.TestCase):
             self.assertEqual(sensor["default_entity_id"], f"sensor.ess_shadow_{name}")
 
     def test_sensors_only_subscribe_and_recorder_exclusion_remains_targeted(self):
-        self.assertEqual(set(self.package), {"mqtt", "recorder"})
+        self.assertEqual(set(self.package), {"mqtt", "recorder", "script"})
+        self.assertEqual(set(self.package['script']), {'ess_tesla_preview_neu_planen'})
         self.assertEqual(set(self.package["mqtt"]), {"sensor", "number", "switch"})
         allowed = {
             "name", "unique_id", "default_entity_id", "state_topic", "value_template",

@@ -1,7 +1,7 @@
 {
   "domain": "ess_tesla_soc",
   "name": "ESS Tesla Fleet SoC bridge",
-  "version": "1.0.0",
+  "version": "1.1.1",
   "documentation": "https://github.com/juanito1337/ESS_control",
   "dependencies": ["mqtt", "tesla_fleet"],
   "integration_type": "service",

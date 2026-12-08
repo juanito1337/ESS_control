@@ -1,0 +1,298 @@
+{
+  "date": "2026-12-09",
+  "repository": "https://github.com/juanito1337/ESS_control",
+  "development_branch": "feature/cerbo-test-flow",
+  "scope": "Current development sources, generated distributable flows, tests and documentation are committed. This inventory does not include the contents of external files.",
+  "excluded": [
+    "private live exports and credentials",
+    "screenshots",
+    "historical ZIP release copies",
+    "local .superpowers tooling/runtime/session artifacts"
+  ],
+  "external_artifacts": [
+    {
+      "path": "Cerbo-MQTT-wieder-aktiv-2026-11-28.jpg",
+      "bytes": 143867,
+      "sha256": "57d27f49814dfc6d2c81ea5c610a11a0b81cb17a314e5773128d2fdb1b47a6e5",
+      "storage": "local_only"
+    },
+    {
+      "path": "ESS-Ladeprognose-Mobil.png",
+      "bytes": 91010,
+      "sha256": "0bb08a08bc013ab847d91186b3c7913f6c25702b52e858dd9a13dbcf6d52ece9",
+      "storage": "local_only"
+    },
+    {
+      "path": "ESS-Ladeprognose-Vorschau.png",
+      "bytes": 120942,
+      "sha256": "fb21f06aa66576facd5c2f5fce90b10b989842fb258d0d6adb64a1d5a58c2629",
+      "storage": "local_only"
+    },
+    {
+      "path": "ESS-Shadow-Dynamic-ESS-2026-11-15.zip",
+      "bytes": 242124,
+      "sha256": "ec3d9751f839b1cf6c06f0be9cea2b0ae0f7f00894afdf5f66f0cdb00b744d63",
+      "storage": "local_only"
+    },
+    {
+      "path": "ESS-Shadow-Dynamic-ESS-Vorschau.png",
+      "bytes": 168055,
+      "sha256": "afc54c8f6c60ff1c10dc162887d72393043af89f46cd6cce91c991b638e19c23",
+      "storage": "local_only"
+    },
+    {
+      "path": "ESS-Shadow-Ladegraph-2026-11-15.zip",
+      "bytes": 258248,
+      "sha256": "3e176990f7aeda911871d0b74159522ab31a308f61c58d405bcb8a48b88229af",
+      "storage": "local_only"
+    },
+    {
+      "path": "ESS-Shadow-Paket-2026-11-09.zip",
+      "bytes": 108631,
+      "sha256": "b236bf5d813699bc9c582ab3564c1142691ca3077c41d0ad949460a4c7283fc2",
+      "storage": "local_only"
+    },
+    {
+      "path": "ESS-Shadow-Paket-2026-11-10.zip",
+      "bytes": 111352,
+      "sha256": "059b7a4d96dd26ea4b26f1303a1a2e4c260aaed8ee489b830e969896907581ba",
+      "storage": "local_only"
+    },
+    {
+      "path": "ESS-Shadow-Preisgrenzen-2026-11-12/",
+      "storage": "local_only",
+      "reason": "historical release copy"
+    },
+    {
+      "path": "ESS-Shadow-Preisgrenzen-2026-11-12.zip",
+      "bytes": 177098,
+      "sha256": "fbc7925dd05f0bae5559cdc334a13fab639918e512416e2b3999ce9322d9b9a5",
+      "storage": "local_only"
+    },
+    {
+      "path": "ESS-Shadow-Tesla-Fallback-2026-11-14/",
+      "storage": "local_only",
+      "reason": "historical release copy"
+    },
+    {
+      "path": "ESS-Shadow-Tesla-Fallback-2026-11-14.zip",
+      "bytes": 205042,
+      "sha256": "9c8a0862c1dda40ba3d099400e107e41b913e7b9ff9810815990461f7820fc21",
+      "storage": "local_only"
+    },
+    {
+      "path": "ESS-Shadow-Update-2026-11-10/",
+      "storage": "local_only",
+      "reason": "historical release copy"
+    },
+    {
+      "path": "ESS-Tesla-Automatik-2026-11-22.zip",
+      "bytes": 992963,
+      "sha256": "f534015ab3fb614a868a6e223789c4d45baee5a5cc570e2687a7b130d142fa8c",
+      "storage": "local_only"
+    },
+    {
+      "path": "ESS-Tesla-Ladestand-Fix-2026-11-29.zip",
+      "bytes": 12787,
+      "sha256": "0d3cbfee4edd8301afab322ea851bbed4ece3ae3be0d161b55fa39839d27a8e6",
+      "storage": "local_only"
+    },
+    {
+      "path": "ESS-Tesla-Preisfenster-2026-11-29.zip",
+      "bytes": 137427,
+      "sha256": "027ad8b6267c57322206cb185cb2a512d8c52003742172556d953c655348b316",
+      "storage": "local_only"
+    },
+    {
+      "path": "ESS-Tesla-Vorschau-2026-11-21.zip",
+      "bytes": 298676,
+      "sha256": "e13c16a6312cf5be64931c3a95efd423c9242f9cdd74f5afd8be962d1d2534de",
+      "storage": "local_only"
+    },
+    {
+      "path": "HA-Dynamic-ESS-Uebersicht-Abschnitte.yaml",
+      "bytes": 919,
+      "sha256": "c9575ea58e821b6bccd07c739ce17880611db823d222b8c916245a7cf7127ded",
+      "storage": "local_only"
+    },
+    {
+      "path": "HA-Dynamic-ESS-Vorlage-aktualisieren.txt",
+      "bytes": 21667,
+      "sha256": "c898901989313ae3aa66147359f174c2d128ef78c4b1fd2ef38e676f859dbfd5",
+      "storage": "local_only"
+    },
+    {
+      "path": "HA-Tesla-Ladeplan-aktualisieren.txt",
+      "bytes": 24487,
+      "sha256": "7db49314ea44e3cdbffd33d3492042bbbb508ac0ede09b8fad3199f88374efa8",
+      "storage": "local_only"
+    },
+    {
+      "path": "HA-Tesla-Ladestand-Fix-2026-11-29.txt",
+      "bytes": 9672,
+      "sha256": "1503e16db2c1cfc114f737d865d4793de2293959e8abf7b2c92ef680c68af372",
+      "storage": "local_only"
+    },
+    {
+      "path": "HA-Tesla-Messwert-aktualisieren.txt",
+      "bytes": 4328,
+      "sha256": "446854781f6a6f1866a141ddd7d0e94845fd08abc1df111bf9d5236ebc9cbc07",
+      "storage": "local_only"
+    },
+    {
+      "path": "HA-Tesla-Preisfenster-Update-2026-11-29.txt",
+      "bytes": 11282,
+      "sha256": "21a773afb0daf39907251621394f75b7d2821230e5acd810a5d3ed85de69f81e",
+      "storage": "local_only"
+    },
+    {
+      "path": "HA-Tesla-Vorschau-Update-2026-11-21.txt",
+      "bytes": 35457,
+      "sha256": "8b68bdb049be356159d84a725ef3c42317e58796f9295c3cbfc0eb7b978e9df8",
+      "storage": "local_only"
+    },
+    {
+      "path": "HA-Tesla-nutzbaren-Ladestand-verwenden.txt",
+      "bytes": 1192,
+      "sha256": "99942a6d94704d5aa3898b6b3ef06441cfada1f3ea939039c07bd3d05174cc44",
+      "storage": "local_only"
+    },
+    {
+      "path": "Home-Assistant-Tesla-Automatik-2026-11-26.jpg",
+      "bytes": 56254,
+      "sha256": "18b6103f6cc6bbd779e43617c7e1a8ac7815f2a518e5d777079c3001fd3d2d7f",
+      "storage": "local_only"
+    },
+    {
+      "path": "Tesla-Ladestands-Fix-2026-12-01.jpg",
+      "bytes": 54573,
+      "sha256": "585ae97e0e8a3a796955663b79a90010f1650d3315abe2952aaaeb9cff4c51bc",
+      "storage": "local_only"
+    },
+    {
+      "path": "Tesla-Ladestands-Fix-Pruefung-2026-12-01.jpg",
+      "bytes": 38609,
+      "sha256": "ea29f4969c1e1778fd250c14dd064e5c47a088a61a6ef32c3e93bc296ea7649d",
+      "storage": "local_only"
+    },
+    {
+      "path": "Tesla-MQTT-Bruecke-in-TrueNAS-einfuegen.txt",
+      "bytes": 11339,
+      "sha256": "c76f0f9075db46ef05f454c6aecf7986fb6b0cb6fe93d2d9e88840994d24eca7",
+      "storage": "local_only"
+    },
+    {
+      "path": "Tesla-MQTT-Bruecke-korrigiert.txt",
+      "bytes": 12729,
+      "sha256": "6bdf911a8091dc73eeae14ea9d6b6969116fb67af9a5d4c4bce048b247c9db38",
+      "storage": "local_only"
+    },
+    {
+      "path": "Tesla-Preisfenster-2026-11-29.jpg",
+      "bytes": 62956,
+      "sha256": "3ddc78854a0e148f5b691bf0c22094b3cef95afad349c41d894a594f5082c7a2",
+      "storage": "local_only"
+    },
+    {
+      "path": "Tesla-Vorschau-Button-installiert-2026-11-21.png",
+      "bytes": 63585,
+      "sha256": "6d3fd77b93ac6d21277f0360c857ae13cbb9d64336c1ac1d256f39ae5c61c754",
+      "storage": "local_only"
+    },
+    {
+      "path": "ess-shadow-preise-home-assistant.jpg",
+      "bytes": 65324,
+      "sha256": "08f19fa62cb8f5fb0917480636d5079efb858caa7134b63cfe8a833ad2134842",
+      "storage": "local_only"
+    },
+    {
+      "path": "flows-ess-shadow-test.json",
+      "bytes": 117897,
+      "sha256": "e3982f0a0994de4a227795e24b0f968a025386af66c6f813d2d1c3e1d83107d6",
+      "storage": "local_only"
+    },
+    {
+      "path": "ha-dateien-einfuegen.txt",
+      "bytes": 22988,
+      "sha256": "2fadf8ae02677cfa40339ebab0dbbfa012f11ef3afc27c5f1bddd52645ebefb6",
+      "storage": "local_only"
+    },
+    {
+      "path": "ha-ess-shadow-preise-ansicht.yaml",
+      "bytes": 2490,
+      "sha256": "173f195488c08d35ca5af3681158ceb97842da7401ea2b4933b2bfb80473dd27",
+      "storage": "local_only"
+    },
+    {
+      "path": "ha-ess-shadow-update-einfuegen.txt",
+      "bytes": 17390,
+      "sha256": "a9ae907231620fa9d45c1d05b938e8d652a9c1baa5b35f174ad4b8d64743985b",
+      "storage": "local_only"
+    },
+    {
+      "path": "ha-recorder-korrigieren.txt",
+      "bytes": 1008,
+      "sha256": "1f39afcbfcd76d4190f3edfebbe822578feb03b5b5b7324b1dfc30f4dbf6b1a7",
+      "storage": "local_only"
+    },
+    {
+      "path": "private-backups/",
+      "storage": "local_only",
+      "reason": "private live backups"
+    },
+    {
+      "path": "tesla-messzeit-dashboard.jpg",
+      "bytes": 69865,
+      "sha256": "f8cfc04081c46c2584a6c0227c561076546d5ec49efb42231075907293486baf",
+      "storage": "local_only"
+    },
+    {
+      "path": "wallbox-60-sekunden-test.jpg",
+      "bytes": 146872,
+      "sha256": "8c96d8be506e5cd11f55331c7a4552056b88bda53739d21c88cf899dabe81304",
+      "storage": "local_only"
+    },
+    {
+      "path": "wallbox-test-ausloeser-2026-11-14.jpg",
+      "bytes": 138482,
+      "sha256": "f781010c64e986d076deda731044373602160240fed91c461a80cbd3f08e6763",
+      "storage": "local_only"
+    },
+    {
+      "path": "wallbox-test-diagnose-2026-11-14.jpg",
+      "bytes": 142547,
+      "sha256": "fcd9331098ec1577354066d4165837681522e18bc401720c7e37ace80aa87083",
+      "storage": "local_only"
+    },
+    {
+      "path": "wallbox-test-home-assistant.jpg",
+      "bytes": 69550,
+      "sha256": "60380721f218d29935923ea77ecedaf544a4bab5c1e614217351d0b97e2bbad2",
+      "storage": "local_only"
+    },
+    {
+      "path": "wallbox-test-nachlauf-2026-11-14.jpg",
+      "bytes": 120666,
+      "sha256": "8828f5a1577863c9c3c8e58d7164da431c6b4c24009b5aaed34e321ec162e5e2",
+      "storage": "local_only"
+    },
+    {
+      "path": "wallbox-test-phasenvergleich-2026-11-14.jpg",
+      "bytes": 141186,
+      "sha256": "6e812ad8e01d80bfde8249cbadc237d474839331836365cfc4cfb4fa89c5c83a",
+      "storage": "local_only"
+    },
+    {
+      "path": "wallbox-test-stromabgleich.jpg",
+      "bytes": 106896,
+      "sha256": "74175941e0b83cb798830a782ad986588d31536eb262ef2cb68675110ec60427",
+      "storage": "local_only"
+    },
+    {
+      "path": "wallbox-test-telemetrie-2026-11-14.jpg",
+      "bytes": 115985,
+      "sha256": "df8fda4801f057cc06fcd193f9b364f3632f06d8e83be0f8b749bb07d42cb6dd",
+      "storage": "local_only"
+    }
+  ]
+}

@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { AUTO_TEST_ACTIVITY_KEY, AUTO_WRITER_KEY } from '../src/tesla-auto/sources.mjs';
 
 const root = new URL('../', import.meta.url);
 const prefix = 'wallbox-test-';
@@ -127,7 +128,22 @@ export function buildWallboxTestFlow() {
     ...['controller', 'sources', 'runtime'].map(name => embedModule(name)),
     embedModule('wallbox-test-result', 'ess-shadow'),
     'const nowMs = Date.now();',
-    'const outputs = handleWallboxMessage(msg, context, node, local, nowMs);',
+    `const autoWriter = global.get(${JSON.stringify(AUTO_WRITER_KEY)});`,
+    'const autoOwns = autoWriter?.active === true || Boolean(autoWriter?.pendingFile || autoWriter?.pendingRecord);',
+    'const effective = autoOwns ? { ...local, enabled: false } : local;',
+    'const outputs = handleWallboxMessage(msg, context, node, effective, nowMs);',
+    'if (autoOwns && (outputs[2] || outputs[3]?.payload === 1)) {',
+    '  const recovery = handleWallboxMessage({ topic: "IO_ERROR" }, context, node, effective, nowMs);',
+    '  outputs[2] = null;',
+    '  outputs[3] = recovery[3]?.payload === 0 ? recovery[3] : null;',
+    '  outputs[4] = recovery[4] ?? outputs[4];',
+    '}',
+    'const state = context.get("wallboxRuntime")?.state;',
+    'const active = Boolean(state?.record) || (state?.phase != null && !["BOOTING", "IDLE"].includes(state.phase));',
+    `const previous = global.get(${JSON.stringify(AUTO_TEST_ACTIVITY_KEY)});`,
+    'if (active || previous?.active !== true || (previous.nodeId === node.id && state?.phase === "IDLE")) {',
+    `  global.set(${JSON.stringify(AUTO_TEST_ACTIVITY_KEY)}, { nodeId: node.id, active, observedAtMs: nowMs });`,
+    '}',
     'if (outputs[4]) {',
     '  try {',
     '    const result = wallboxTestResult(outputs[4].payload, msg.topic, nowMs, global.get(WALLBOX_TEST_RESULT_KEY));',

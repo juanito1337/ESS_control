@@ -39,16 +39,28 @@ Der manuelle, standardmäßig deaktivierte Bilanzabgleich ist separat in
 Periodenenergie bleibt unbekannt; die beobachteten 4,54 kWh sind ein Sessionzähler,
 keine Periodensumme oder Freigabe. Keine Recovery mit geschätzter Historie.
 
-Dieser Stand ist lokal geprüft und nicht gepusht. Als der Remote-Feature-Stand
-zuletzt geprüft wurde, lag er bei `a5ad1b9`; damit ist keine Aktualisierung auf
-GitHub behauptet. Lokale Tests sind keine Geräte-, ACL- oder elektrische Abnahme
-und keine Freigabe für unbeaufsichtigtes Laden.
-
-Das native passive [Home-Assistant-Dashboard samt kurzer Einrichtung](home-assistant/README.md) zeigt Überblick, Ladeplanung, Verlauf und Diagnose. Im Reiter **Preise & Ladeplan** stehen Tibber-Tarife und vorgeschlagene Ladefenster nebeneinander. [Paket und Update](docs/ESS-SHADOW-PAKET.md).
+Der Shadow-Flow und das native Home-Assistant-Dashboard sind lokal mit
+Testdaten geprüft. Im Reiter **Preise & Ladeplan** stehen Tibber-Preise,
+Tesla-Vorschläge, die Dynamic-ESS-Ziele des Cerbo und aktuelle Messwerte.
+Ein optionaler VRM-Zugang ergänzt die Netzbezugsprognose. Die Beobachtung
+am Gerät und die Prüfung der Verkabelung erfolgen beim Betreiber.
+[Dashboard](home-assistant/README.md) · [Paket und Update](docs/ESS-SHADOW-PAKET.md).
 
 Für einen beaufsichtigten Versuch an der Victron-Wallbox gibt es die separate
 Importdatei [flows-wallbox-test.json](flows-wallbox-test.json) und die
 [Schrittfolge für Einrichtung, Start und Stopp](WALLBOX_TEST.md).
+
+Die neue [Tesla-Ladeautomatik](TESLA_AUTO.md) besitzt einen eigenen,
+deaktivierten Import [flows-tesla-auto.json](flows-tesla-auto.json) und ein
+optionales Home-Assistant-Bedienpaket. Sie führt SoC-basierte Ladefenster aus;
+Dynamic ESS bleibt für den Hausakku zuständig. Die Software ist lokal geprüft.
+Installation, bestätigte Leistungsgrenzen und die Abnahme an der Anlage stehen
+noch aus und erfolgen gemeinsam.
+
+Die [Tesla-Preisfenster und Ansteckerinnerung](TESLA_PRICE_REMINDER.md) zeigen
+günstige veröffentlichte Zeiten auch ohne eingestecktes Fahrzeug. Das optionale
+HA-Paket erinnert vor einem Fenster in Home Assistant und auf dem eingerichteten
+Handy; es schaltet keine Ladung ein.
 
 ## Eigenständiger Cerbo-GX-Testflow
 
@@ -73,3 +85,19 @@ Die Softwaretests ersetzen keinen Hardwaretest: Auch für diesen neuen Flow
 wurde kein Anlagentest durchgeführt. Tatsächliches Netzladen wird nicht
 garantiert. Tibber-Zugangsdaten nur lokal eintragen und niemals öffentlich
 exportieren oder committen.
+
+## Git-Sicherung und Arbeitsverzeichnis (9. Dezember 2026)
+
+Der aktuelle Entwicklungsstand liegt auf `feature/cerbo-test-flow`. Das lokale
+Arbeitsverzeichnis ist `repository/.worktrees/cerbo-test-flow`; `repository/`
+selbst ist weiterhin auf `main` und zeigt einen älteren Stand.
+
+Diese Sicherung enthält Quellcode, Tests, generierte Import-Flows,
+Home-Assistant-Komponenten und Entwicklungsdokumentation. Sie ist keine
+Freigabe zur Anlagensteuerung. Die lokal erzeugten Import-Flows ersetzen
+nicht automatisch den individuell konfigurierten Live-Stand.
+
+Private Live-Exporte, Zugangsdaten, Screenshots, lokale Werkzeuge und ältere
+Release-Kopien bleiben außerhalb dieser Git-Sicherung. Die externen Artefakte
+sind in [der Bestandsliste](docs/workspace-backup-inventory-2026-12-09.json)
+mit Dateiprüfsummen aufgeführt; deren Inhalte werden damit nicht gesichert.

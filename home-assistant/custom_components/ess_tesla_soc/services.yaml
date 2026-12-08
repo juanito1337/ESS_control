@@ -1,0 +1,3 @@
+refresh_preview:
+  name: Vorschau ab jetzt neu planen
+  description: Fragt für das konfigurierte Fahrzeug einen neuen Tesla-Ladestand ab und startet damit ausschließlich die Vorschau. Weckt den Tesla bei Bedarf einmal auf. Wartet insgesamt höchstens 120 Sekunden und sendet keine Ladebefehle.

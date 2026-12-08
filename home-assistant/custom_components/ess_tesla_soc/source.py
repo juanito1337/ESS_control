@@ -9,7 +9,7 @@ MAX_AGE_MS = 15 * 60 * 1000
 CABLE_TYPES = frozenset({"IEC", "SAE", "GB_AC", "GB_DC", "SNA"})
 
 
-def select_coordinator(entity, loaded_entries):
+def select_vehicle(entity, loaded_entries):
     """Match the configured native Battery level sensor to its one Fleet vehicle."""
     if (entity is None or entity.platform != FLEET_DOMAIN or entity.domain != "sensor"
             or entity.disabled_by is not None):
@@ -27,8 +27,13 @@ def select_coordinator(entity, loaded_entries):
         for vehicle in vehicles:
             vin = getattr(vehicle, "vin", None)
             if vin and entity.unique_id == f"{vin}-charge_state_battery_level":
-                matches.append(getattr(vehicle, "coordinator", None))
+                matches.append(vehicle)
     return matches[0] if len(matches) == 1 else None
+
+
+def select_coordinator(entity, loaded_entries):
+    """Return the exact selected vehicle's coordinator for passive forwarding."""
+    return getattr(select_vehicle(entity, loaded_entries), "coordinator", None)
 
 
 def vehicle_report(data, now_ms):

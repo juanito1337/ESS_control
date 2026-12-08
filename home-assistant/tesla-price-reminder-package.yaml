@@ -1,0 +1,146 @@
+# Optionales Paket für Tesla-Preisfenster und Ansteckerinnerungen.
+# Benötigt custom_templates/tesla_price_reminder.jinja und die Zeitzone Europe/Berlin.
+# Bei der Erstinstallation neue Helfer einmalig auf 60 Minuten, leere Verläufe
+# und Erinnerung ein setzen. Ohne initial stellen die Helfer ihre Werte wieder her.
+mqtt:
+  sensor:
+    - name: Tesla-Preisfenster
+      unique_id: ess_tesla_price_opportunities
+      default_entity_id: sensor.ess_tesla_price_opportunities
+      state_topic: ess_control/cerbo/status
+      json_attributes_topic: ess_control/cerbo/status
+      qos: 1
+      expire_after: 31
+      value_template: >-
+        {% from 'tesla_price_reminder.jinja' import observed_at %}
+        {{ observed_at(value_json | default(none)) or 'unknown' }}
+      json_attributes_template: >-
+        {% from 'tesla_price_reminder.jinja' import status_attributes %}
+        {{ status_attributes(value_json | default(none)) }}
+
+input_boolean:
+  ess_tesla_price_reminder_enabled:
+    name: Tesla-Ansteckerinnerung
+    icon: mdi:bell-outline
+
+input_number:
+  ess_tesla_price_reminder_lead_minutes:
+    name: Vorlauf
+    min: 5
+    max: 180
+    step: 1
+    mode: box
+    unit_of_measurement: min
+
+input_text:
+  ess_tesla_price_reminder_ha_history:
+    name: Tesla-Ansteckerinnerung Verlauf HA
+    max: 255
+  ess_tesla_price_reminder_phone_history:
+    name: Tesla-Ansteckerinnerung Verlauf Pixel
+    max: 255
+
+automation:
+  - id: ess_tesla_price_reminder
+    alias: Tesla-Ansteckerinnerung
+    mode: single
+    max_exceeded: silent
+    triggers:
+      - trigger: homeassistant
+        event: start
+      - trigger: time_pattern
+        minutes: /1
+      - trigger: state
+        entity_id:
+          - sensor.ess_tesla_price_opportunities
+          - input_boolean.ess_tesla_price_reminder_enabled
+          - input_number.ess_tesla_price_reminder_lead_minutes
+    actions:
+      - variables:
+          selected: >-
+            {% from 'tesla_price_reminder.jinja' import candidate %}
+            {{ candidate() | from_json }}
+      - condition: template
+        value_template: "{{ selected is mapping and selected.get('window') is mapping }}"
+      - if:
+          - condition: template
+            value_template: >-
+              {% from 'tesla_price_reminder.jinja' import still_due %}
+              {{ selected.ha_history
+                 and states('input_text.ess_tesla_price_reminder_ha_history') == selected.ha_before
+                 and still_due(selected.window) == 'yes' }}
+        then:
+          # Reserve before invoking the channel. Keep the reservation after an
+          # invocation because delivery can be uncertain. Restore it only on a skip.
+          - action: input_text.set_value
+            continue_on_error: true
+            target:
+              entity_id: input_text.ess_tesla_price_reminder_ha_history
+            data:
+              value: "{{ selected.ha_history }}"
+          - if:
+              - condition: template
+                value_template: >-
+                  {% from 'tesla_price_reminder.jinja' import still_due %}
+                  {{ states('input_text.ess_tesla_price_reminder_ha_history') == selected.ha_history
+                     and still_due(selected.window) == 'yes' }}
+            then:
+              - action: persistent_notification.create
+                continue_on_error: true
+                data:
+                  notification_id: ess_tesla_price_reminder
+                  title: Günstiges Tesla-Preisfenster
+                  message: >-
+                    {% from 'tesla_price_reminder.jinja' import reminder_message %}
+                    {{ reminder_message(selected.window) }}
+            else:
+              - condition: template
+                value_template: >-
+                  {{ states('input_text.ess_tesla_price_reminder_ha_history') == selected.ha_history }}
+              - action: input_text.set_value
+                continue_on_error: true
+                target:
+                  entity_id: input_text.ess_tesla_price_reminder_ha_history
+                data:
+                  value: "{{ selected.ha_before }}"
+      - if:
+          - condition: template
+            value_template: >-
+              {% from 'tesla_price_reminder.jinja' import still_due %}
+              {{ selected.phone_history
+                 and states('input_text.ess_tesla_price_reminder_phone_history') == selected.phone_before
+                 and still_due(selected.window) == 'yes' }}
+        then:
+          - action: input_text.set_value
+            continue_on_error: true
+            target:
+              entity_id: input_text.ess_tesla_price_reminder_phone_history
+            data:
+              value: "{{ selected.phone_history }}"
+          - if:
+              - condition: template
+                value_template: >-
+                  {% from 'tesla_price_reminder.jinja' import still_due %}
+                  {{ states('input_text.ess_tesla_price_reminder_phone_history') == selected.phone_history
+                     and still_due(selected.window) == 'yes' }}
+            then:
+              - action: notify.mobile_app_pixel_8_pro
+                continue_on_error: true
+                data:
+                  title: Günstiges Tesla-Preisfenster
+                  message: >-
+                    {% from 'tesla_price_reminder.jinja' import reminder_message %}
+                    {{ reminder_message(selected.window) }}
+                  data:
+                    tag: ess_tesla_price_reminder
+                    clickAction: /ess-shadow/ess-shadow-preise
+            else:
+              - condition: template
+                value_template: >-
+                  {{ states('input_text.ess_tesla_price_reminder_phone_history') == selected.phone_history }}
+              - action: input_text.set_value
+                continue_on_error: true
+                target:
+                  entity_id: input_text.ess_tesla_price_reminder_phone_history
+                data:
+                  value: "{{ selected.phone_before }}"

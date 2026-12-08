@@ -1,4 +1,4 @@
-# Full raw-editor dashboard, native HA 2026.11. No custom cards or controls.
+# Full raw-editor dashboard, native HA 2026.11, including a preview-only refresh button.
 title: ESS Shadow
 views:
   - title: ESS Shadow
@@ -107,50 +107,35 @@ views:
     max_columns: 2
     sections:
       - type: grid
-        column_span: 2
         cards:
-          - type: entities
-            title: Ladepreisgrenzen
-            show_header_toggle: false
-            entities:
-              - entity: number.ess_shadow_ev_max_price
-                name: Maximaler Ladepreis Tesla
-              - entity: number.ess_shadow_house_max_price
-                name: Maximaler Ladepreis Hausakku
-          - type: entities
-            title: Tesla-Fallback einstellen
-            show_header_toggle: false
-            entities:
-              - entity: switch.ess_shadow_ev_fallback_enabled
-              - entity: number.ess_shadow_ev_fallback_hours
-                name: Zeit ab Einstecken (h)
-              - entity: number.ess_shadow_ev_fallback_target_soc
-                name: Gewünschter Mindest-SoC (%)
-              - entity: number.ess_shadow_ev_fallback_usable_capacity_kwh
-                name: Nutzbare Tesla-Akkukapazität (kWh, 0 = unbekannt)
-          - type: entities
-            title: Tesla-SoC manuell melden
-            show_header_toggle: false
-            visibility:
-              - condition: state
-                entity: input_number.ess_tesla_soc_manuell
-                state_not: [unknown, unavailable]
-              - condition: state
-                entity: script.ess_tesla_soc_senden
-                state: ['off', 'on']
-            entities:
-              - entity: input_number.ess_tesla_soc_manuell
-                name: Aktueller Ladestand aus der Tesla-App (−1 = leer)
-              - entity: script.ess_tesla_soc_senden
-                name: Ladestand an die Vorschau melden
-                action_name: Messwert senden
-                icon: mdi:battery-arrow-up-outline
-                tap_action:
-                  action: none
-                hold_action:
-                  action: none
-                double_tap_action:
-                  action: none
+          - type: markdown
+            title: Tesla & Wallbox
+            entity_id:
+              - sensor.ess_shadow_status
+            content: |-
+              {% from 'ess_shadow.jinja' import snapshot %}
+              {{ snapshot('at_glance_ev') | trim }}
+            tap_action:
+              action: none
+            hold_action:
+              action: none
+            double_tap_action:
+              action: none
+      - type: grid
+        cards:
+          - type: markdown
+            title: Hausakku & Tarif
+            entity_id:
+              - sensor.ess_shadow_status
+            content: |-
+              {% from 'ess_shadow.jinja' import snapshot %}
+              {{ snapshot('at_glance_energy') | trim }}
+            tap_action:
+              action: none
+            hold_action:
+              action: none
+            double_tap_action:
+              action: none
       - type: grid
         cards:
           - type: markdown
@@ -170,7 +155,7 @@ views:
       - type: grid
         cards:
           - type: markdown
-            title: Hausakku
+            title: Hausakku · Vergleichsregel
             entity_id:
               - sensor.ess_shadow_status
             content: |-
@@ -185,6 +170,18 @@ views:
       - type: grid
         column_span: 2
         cards:
+          - type: button
+            entity: script.ess_tesla_preview_neu_planen
+            name: Vorschau ab jetzt neu planen
+            icon: mdi:calendar-refresh
+            show_state: false
+            tap_action:
+              action: perform-action
+              perform_action: script.ess_tesla_preview_neu_planen
+            hold_action:
+              action: none
+            double_tap_action:
+              action: none
           - type: markdown
             title: Tesla-Fallback
             entity_id:
@@ -292,3 +289,48 @@ views:
               action: none
             double_tap_action:
               action: none
+      - type: grid
+        column_span: 2
+        cards:
+          - type: entities
+            title: Ladepreisgrenzen
+            show_header_toggle: false
+            entities:
+              - entity: number.ess_shadow_ev_max_price
+                name: Maximaler Ladepreis Tesla
+              - entity: number.ess_shadow_house_max_price
+                name: Maximaler Ladepreis Hausakku
+          - type: entities
+            title: Tesla-Fallback einstellen
+            show_header_toggle: false
+            entities:
+              - entity: switch.ess_shadow_ev_fallback_enabled
+              - entity: number.ess_shadow_ev_fallback_hours
+                name: Zeit ab Einstecken (h)
+              - entity: number.ess_shadow_ev_fallback_target_soc
+                name: Gewünschter Mindest-SoC (%)
+              - entity: number.ess_shadow_ev_fallback_usable_capacity_kwh
+                name: Nutzbare Tesla-Akkukapazität (kWh, 0 = unbekannt)
+          - type: entities
+            title: Tesla-SoC manuell melden
+            show_header_toggle: false
+            visibility:
+              - condition: state
+                entity: input_number.ess_tesla_soc_manuell
+                state_not: [unknown, unavailable]
+              - condition: state
+                entity: script.ess_tesla_soc_senden
+                state: ['off', 'on']
+            entities:
+              - entity: input_number.ess_tesla_soc_manuell
+                name: Aktueller Ladestand aus der Tesla-App (−1 = leer)
+              - entity: script.ess_tesla_soc_senden
+                name: Ladestand an die Vorschau melden
+                action_name: Messwert senden
+                icon: mdi:battery-arrow-up-outline
+                tap_action:
+                  action: none
+                hold_action:
+                  action: none
+                double_tap_action:
+                  action: none

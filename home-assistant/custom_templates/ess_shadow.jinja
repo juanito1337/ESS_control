@@ -62,7 +62,62 @@
 {% endif %}
 {%- endmacro %}
 
+{% macro forecast_number(value) -%}
+{{ ('%.2f' | format(value)) | replace('.', ',') if value is number
+ and value is not boolean and is_number(value) else 'unbekannt' }}
+{%- endmacro %}
+
+{% macro house_forecast(model, clock) -%}
+{% set expiry = fallback_time(model.get('valid_until')) | from_json %}
+{% set tariff_expiry = fallback_time(model.get('tariff_valid_until', model.get('valid_until'))) | from_json %}
+{% set observed = fallback_time(model.get('observed_at')) | from_json %}
+{% set state = model.get('state') %}
+{% set windows = model.get('cheap_windows') %}
+{% if observed is not none and 0 <= clock - observed <= 30 and tariff_expiry is not none and clock < tariff_expiry
+ and state in ['READY', 'PARTIAL', 'TARGET_REACHED', 'NO_CHEAP_WINDOW', 'MODEL_REQUIRED', 'INPUT_UNAVAILABLE']
+ and windows is iterable and windows is not mapping and windows is not string and windows | length <= 196 %}
+**{{ windows | length }} günstige Zeitfenster**{% if model.get('max_price_eur_per_kwh') is number %} bis {{ forecast_number(model.get('max_price_eur_per_kwh') * 100) }} ct/kWh{% endif %}.
+
+{% for window in windows if window is mapping %}
+{% set start = fallback_time(window.get('start')) | from_json %}
+{% set end = fallback_time(window.get('end')) | from_json %}
+{% if start is not none and end is not none and end > [clock, start] | max -%}
+- {{ berlin_time([clock, start] | max, true) }} – {{ berlin_time(end, true) }}
+{% endif %}
+{% endfor %}
+
+{% if state in ['READY', 'PARTIAL', 'TARGET_REACHED'] and (expiry is none or clock >= expiry) %}
+Die Ladeschätzung wartet auf aktuelle Werte.
+{% elif state in ['READY', 'PARTIAL'] %}
+**Ladeschätzung** · {{ forecast_number(model.get('start_soc')) }} → {{ forecast_number(model.get('target_soc')) }} % bei bis zu {{ forecast_number(model.get('max_charge_kw')) }} kW AC.
+
+Netzenergie {{ forecast_number(model.get('required_kwh')) }} kWh Bedarf · {{ forecast_number(model.get('planned_kwh')) }} kWh eingeplant · {{ forecast_number(model.get('cost_eur')) }} € geschätzt.
+{% set target_at = fallback_time(model.get('target_at')) | from_json %}
+{% if state == 'READY' and target_at is not none and target_at > clock %}
+
+**Ziel voraussichtlich um {{ berlin_time(target_at, true) }}.**
+{% elif state == 'PARTIAL' %}
+
+Bis zum Ende der veröffentlichten Preise fehlen voraussichtlich {{ forecast_number(model.get('missing_kwh')) }} kWh.
+{% endif %}
+{% elif state == 'TARGET_REACHED' %}
+Der aktuelle SoC hat das Ziel bereits erreicht.
+{% elif state == 'MODEL_REQUIRED' %}
+Lademodell fehlt. Für die Schätzung sind Akkukapazität, AC-Ladeleistung und Wirkungsgrad nötig.
+{% elif state == 'INPUT_UNAVAILABLE' %}
+Ein aktueller Hausakku-Ladestand fehlt.
+{% elif state == 'NO_CHEAP_WINDOW' %}
+Kein veröffentlichtes Tarifintervall liegt innerhalb der Grenze.
+{% endif %}
+{% endif %}
+{%- endmacro %}
+
 {% macro house_battery(status_ok, status_attrs, clock) -%}
+{% set estimate = status_attrs.get('house_battery_forecast') if status_ok else none %}
+{% set rendered = house_forecast(estimate, clock) | trim if estimate is mapping else '' %}
+{% if rendered %}
+{{ rendered }}
+{% else %}
 {% set house = read_house_battery(status_ok, status_attrs, clock) | from_json %}
 {% set messages = {
  'STATUS_UNAVAILABLE': 'Status unbekannt oder veraltet. Hausakku-Vorschau nicht verfügbar.',
@@ -91,6 +146,7 @@
 {% for key, label, unit in fields if house.get(key) is not none -%}
 - {{ label }}: {{ house[key] }} {{ unit }}
 {% endfor %}
+{% endif %}
 {%- endmacro %}
 
 {% macro fallback_setting(payload, key) -%}
@@ -121,6 +177,8 @@ None
  'WAITING_FOR_PLUG': 'Warte darauf, dass der Tesla eingesteckt wird.',
  'PLUG_TIME_UNKNOWN': 'Einsteckzeitpunkt unbekannt. Ladefenster lässt sich noch nicht bestimmen.',
  'WAITING_FOR_SOC': 'Warte auf Tesla-SoC.',
+ 'REFRESHING_SOC': 'Ladestand wird abgefragt. Die Vorschau wartet auf einen neuen Tesla-Messwert.',
+ 'REFRESH_FAILED': 'Die Vorschau konnte nicht aktualisiert werden. Bitte erneut versuchen.',
  'CAPACITY_REQUIRED': 'Nutzbare Tesla-Akkukapazität fehlt. In den Tesla-Fallback-Einstellungen eintragen.',
  'DEADLINE_PASSED': 'Das Ladefenster seit dem Einstecken ist abgelaufen.',
  'VEHICLE_UNAVAILABLE': 'Fahrzeug oder Wallbox melden keinen verfügbaren Ladezustand.',
@@ -139,11 +197,13 @@ None
 {% else %}
 {% set check = namespace(ok=state in ['BELOW_CAP', 'FALLBACK', 'PARTIAL'], rows=[], values={}) %}
 {% if check.ok %}
-{% set plugged = fallback_time(preview.get('plugged_at')) | from_json %}
+{% set manual = preview.get('window_source') == 'MANUAL' %}
+{% set source_valid = 'window_source' not in preview or manual %}
+{% set plugged = fallback_time(preview.get('window_started_at') if manual else preview.get('plugged_at')) | from_json %}
 {% set deadline = fallback_time(preview.get('deadline')) | from_json %}
 {% set valid_until = fallback_time(preview.get('valid_until')) | from_json %}
 {% set cycles = preview.get('cycles') %}
-{% set check.ok = plugged is not none and plugged <= clock and deadline is not none and deadline > clock
+{% set check.ok = source_valid and plugged is not none and plugged <= clock and deadline is not none and deadline > clock
  and valid_until is not none and clock < valid_until <= deadline
  and cycles is sequence and cycles is not string and cycles is not mapping and cycles | length <= 97 %}
 {% for key in ['vehicle_soc', 'target_soc', 'required_kwh', 'planned_kwh', 'missing_kwh', 'above_cap_kwh', 'cost_eur'] %}
@@ -164,6 +224,8 @@ None
 {% set price = row.get('price_eur_per_kwh') %}
 {% set energy = row.get('energy_kwh') %}
 {% set above = row.get('above_wish_price') %}
+{% set power = row.get('power_kw') %}
+{% set power = power if power is number and power is not boolean and is_number(power) and power > 0 else none %}
 {% if start is none or end is none or not interval.end <= start < end <= deadline
  or price is not number or price is boolean or not is_number(price)
  or energy is not number or energy is boolean or not is_number(energy) or energy <= 0 or above is not boolean %}
@@ -171,7 +233,7 @@ None
 {% else %}
 {% set interval.end = end %}
 {% if end > clock %}
-{% set check.rows = check.rows + [{'start': start, 'end': end, 'price': price, 'energy': energy, 'above': above}] %}
+{% set check.rows = check.rows + [{'start': start, 'end': end, 'price': price, 'energy': energy, 'above': above, 'power': power}] %}
 {% endif %}
 {% endif %}
 {% endfor %}
@@ -193,15 +255,7 @@ None
 {{ ({'soc': soc, 'observed': observed} if valid else none) | to_json }}
 {%- endmacro %}
 
-{% macro ev_fallback(status_ok, status_attrs, clock) -%}
-{% set ev = read_ev_fallback(status_ok, status_attrs, clock) | from_json %}
-{% set preview = status_attrs.get('ev_fallback_preview') %}
-{% set preview = preview if status_ok and preview is mapping else {} %}
-{% set state = preview.get('state') %}
-{% set awaiting = fallback_time(preview.get('awaiting_soc_until')) | from_json %}
-{% set deadline = fallback_time(preview.get('deadline')) | from_json %}
-{% set waiting_for_fleet = state == 'WAITING_FOR_SOC' and awaiting is not none
- and clock < awaiting <= clock + 600 and (deadline is none or awaiting <= deadline) %}
+{% macro tesla_measurement(preview, clock) -%}
 {% set measurement = tesla_soc_pair(preview.get('last_soc_report'), clock) | from_json %}
 {% if measurement is none %}
 {% set legacy = {'soc': preview.get('vehicle_soc'), 'observed_at': preview.get('soc_observed_at')} %}
@@ -215,11 +269,66 @@ Tesla-Ladestand: unbekannt · Messzeit unbekannt.
 Tesla-Ladestand: {{ measurement.soc }} % · Messzeit {{ berlin_time(measurement.observed, true) }} · {{ age_label }} alt.
 {% if age > 600 %}
 
-Letzter bekannter Ladestand. Seitdem liegt kein neuer Fleet-Messwert vor.
+Letzter bekannter Ladestand. Seitdem ist kein neuer Messwert in der Vorschau angekommen.
 {% endif %}
 {% endif %}
+{%- endmacro %}
 
-{% if waiting_for_fleet %}
+{% macro ev_fallback(status_ok, status_attrs, clock) -%}
+{% set ev = read_ev_fallback(status_ok, status_attrs, clock) | from_json %}
+{% set preview = status_attrs.get('ev_fallback_preview') %}
+{% set preview = preview if status_ok and preview is mapping else {} %}
+{% set awaiting = fallback_time(preview.get('awaiting_soc_until')) | from_json %}
+{% set deadline = fallback_time(preview.get('deadline')) | from_json %}
+{% set window_started = fallback_time(preview.get('window_started_at')) | from_json %}
+{% set requested = fallback_time(preview.get('refresh_requested_at')) | from_json %}
+{% set refresh_expires = fallback_time(preview.get('refresh_expires_at')) | from_json %}
+{% set failed_at = fallback_time(preview.get('refresh_failed_at')) | from_json %}
+{% set waiting_for_fleet = preview.get('state') == 'WAITING_FOR_SOC' and awaiting is not none
+ and clock < awaiting <= clock + 600 and (deadline is none or awaiting <= deadline) %}
+{{ tesla_measurement(preview, clock) | trim }}
+
+{% set accepted_cap = status_attrs.get('ev_max_price_eur_per_kwh') if status_ok else none %}
+{% if accepted_cap is number and accepted_cap is not boolean and is_number(accepted_cap) and -1 <= accepted_cap <= 2 %}
+**Tesla-Wunschpreis übernommen** · {{ ('%.2f' | format(accepted_cap * 100)) | replace('.', ',') }} ct/kWh.
+
+{% endif %}
+{% if preview.get('window_source') == 'MANUAL' and window_started is not none and window_started <= clock %}
+**Vorschau ab {{ berlin_time(window_started, true) }}.**
+
+{% endif %}
+{% if preview.get('state') == 'REFRESHING_SOC' %}
+{% if requested is not none and requested <= clock and refresh_expires is not none and clock < refresh_expires <= requested + 130 %}
+**Ladestand wird abgefragt.** Falls nötig, wird der Tesla einmal geweckt. Die Vorschau wartet auf einen neuen Tesla-Messwert.
+
+Angefordert am {{ berlin_time(requested, true) }}. Dieser Button startet keine Ladung.
+{% else %}
+Die Aktualisierung hat keinen neuen Tesla-Messwert bestätigt. Bitte die Vorschau erneut starten.
+{% endif %}
+{% elif preview.get('state') == 'REFRESH_FAILED' %}
+{% set errors = {
+ 'FLEET_UNAVAILABLE': 'Tesla Fleet ist noch nicht verfügbar. Integration prüfen und erneut versuchen.',
+ 'FLEET_RATE_LIMITED': 'Tesla begrenzt derzeit die Abfragen. Bitte nach der Wartezeit erneut versuchen.',
+ 'WAKE_UNAVAILABLE': 'Der Tesla konnte nicht automatisch geweckt werden. Tesla-App öffnen und die Vorschau erneut starten.',
+ 'REFRESH_FAILED': 'Die Tesla-Abfrage ist fehlgeschlagen. Tesla Fleet prüfen und erneut versuchen.',
+ 'FRESH_SOC_TIMEOUT': 'Innerhalb der Wartezeit ist kein neuer Tesla-Messwert eingetroffen. Tesla-App öffnen und erneut versuchen.',
+ 'VEHICLE_DISCONNECTED': 'Das Ladekabel wurde abgezogen oder die Wallbox meldet kein angeschlossenes Fahrzeug. Nach dem Einstecken erneut planen.',
+ 'VEHICLE_UNAVAILABLE': 'Der Steckzustand der Wallbox ist unbekannt oder veraltet. Verbindung prüfen und erneut planen.',
+ 'MQTT_UNAVAILABLE': 'Die MQTT-Verbindung für den Datenaustausch fehlt. Verbindung prüfen und erneut versuchen.' } %}
+**Vorschau nicht aktualisiert.**
+
+{{ errors.get(preview.get('refresh_reason'), 'Die Aktualisierung konnte nicht bestätigt werden. Bitte erneut versuchen.') }}
+{% if requested is not none and requested <= clock %}
+
+Angefordert am {{ berlin_time(requested, true) }}.
+{% endif %}
+{% if failed_at is not none and failed_at <= clock %}
+
+Fehlgeschlagen am {{ berlin_time(failed_at, true) }}.
+{% endif %}
+{% elif preview.get('state') == 'DEADLINE_PASSED' and deadline is not none and deadline <= clock %}
+**Ladefenster abgelaufen** · {{ berlin_time(deadline, true) }}.
+{% elif waiting_for_fleet %}
 Warte auf den ersten Tesla-Fleet-Messwert nach dem Einstecken. Bei wachem Tesla fragt Home Assistant etwa alle 10 Minuten ab. Wenn das Fahrzeug schläft, kann es länger dauern.
 {% elif ev.get('message') %}
 {{ ev.message }}
@@ -232,22 +341,129 @@ Warte auf den ersten Tesla-Fleet-Messwert nach dem Einstecken. Bei wachem Tesla 
 **Vorschlag innerhalb des Wunschpreises**
 {% endif %}
 
+{% if preview.get('window_source') == 'MANUAL' %}
+Planungsvorschau für das ausdrücklich neu gestartete Ladefenster.
+{% else %}
 Planungsvorschau für das Ladefenster ab Einstecken.
+{% endif %}
 
 Ziel {{ ev.target_soc }} % bis {{ berlin_time(ev.deadline_ts, true) }}.
 
 Geplant **{{ '%.3f' | format(ev.planned_kwh) }} kWh** von {{ '%.3f' | format(ev.required_kwh) }} kWh Bedarf. Fehlmenge {{ '%.3f' | format(ev.missing_kwh) }} kWh.
 
-Über Wunschpreis {{ '%.3f' | format(ev.above_cap_kwh) }} kWh · geschätzte Kosten {{ '%.2f' | format(ev.cost_eur) }} EUR.
-{% if ev.rows %}
+{% if preview.get('vrm_budget_limited') is sameas true %}
+Die VRM-Netzprognose begrenzt die geschätzte Tesla-Ladeleistung in einzelnen Zeitfenstern.
 
-| Start (Berlin) | Ende (Berlin) | EUR/kWh | kWh | Preisgrenze |
-| --- | --- | ---: | ---: | --- |
-{% for row in ev.rows %}
-| {{ berlin_time(row.start, true) }} | {{ berlin_time(row.end, true) }} | {{ '%.6f' | format(row.price) }} | {{ '%.3f' | format(row.energy) }} | {{ '**über Wunschpreis**' if row.above else 'bis Wunschpreis' }} |
+{% endif %}
+Über Wunschpreis {{ '%.3f' | format(ev.above_cap_kwh) }} kWh · geschätzte Kosten {{ '%.2f' | format(ev.cost_eur) }} EUR.
+{% set coordination = preview.get('dess_coordination') %}
+{% set overlap = preview.get('dess_overlap_kwh') %}
+{% if coordination == 'OVERLAP' and overlap is number and overlap is not boolean and is_number(overlap) and overlap >= 0 %}
+
+**Überschneidung mit Dynamic ESS** · {{ '%.2f' | format(overlap) }} kWh geplante Tesla-Energie im selben Zeitfenster.
+{% elif coordination == 'AVOIDED' %}
+
+**Mit Dynamic ESS abgestimmt** · parallele Fenster mit steigendem Hausakku-Ziel wurden gemieden.
+{% elif coordination == 'UNAVAILABLE' %}
+
+Der Dynamic-ESS-Fahrplan fehlt für den Abgleich.
+{% endif %}
+{% if ev.rows %}
+{% set show_power = ev.rows | selectattr('power', 'ne', none) | list | length > 0 %}
+
+| Start (Berlin) | Ende (Berlin) | EUR/kWh | kWh |{% if show_power %} kW |{% endif %} Preisgrenze |
+| --- | --- | ---: | ---: |{% if show_power %} ---: |{% endif %} --- |
+{% for row in ev.rows -%}
+| {{ berlin_time(row.start, true) }} | {{ berlin_time(row.end, true) }} | {{ '%.6f' | format(row.price) }} | {{ '%.3f' | format(row.energy) }} |{% if show_power %} {{ '%.2f' | format(row.power) if row.power is not none else '—' }} |{% endif %} {{ '**über Wunschpreis**' if row.above else 'bis Wunschpreis' }} |
 {% endfor %}
 {% endif %}
 {% endif %}
+{%- endmacro %}
+
+{% macro read_dynamic_ess(status_ok, status_attrs, clock) -%}
+{% set raw = status_attrs.get('dynamic_ess') %}
+{% set raw = raw if status_ok and raw is mapping else {} %}
+{% set observed = fallback_time(raw.get('observed_at')) | from_json %}
+{% set state = raw.get('state') if observed is not none and 0 <= clock - observed <= 120 else none %}
+{% set target = raw.get('target_soc') %}
+{% set target = target if state == 'ACTIVE' and target is number and target is not boolean
+ and is_number(target) and 0 <= target <= 100 else none %}
+{% set coverage = fallback_time(raw.get('coverage_end')) | from_json %}
+{% set slots = raw.get('slots') %}
+{% set plan = namespace(rows=[]) %}
+{% if state == 'ACTIVE' and coverage is not none and coverage > clock
+ and slots is sequence and slots is not string and slots is not mapping and slots | length <= 196 %}
+{% for slot in slots if slot is mapping %}
+{% set start = fallback_time(slot.get('start')) | from_json %}
+{% set end = fallback_time(slot.get('end')) | from_json %}
+{% set goal = slot.get('target_soc') %}
+{% set trend = slot.get('trend') %}
+{% if start is not none and end is not none and [end, coverage] | min > [start, clock] | max
+ and goal is number and goal is not boolean and is_number(goal) and 0 <= goal <= 100
+ and trend in ['CHARGE', 'HOLD', 'DISCHARGE', 'UNKNOWN'] %}
+{% set plan.rows = plan.rows + [{'start': start, 'end': [end, coverage] | min, 'target': goal, 'trend': trend}] %}
+{% endif %}
+{% endfor %}
+{% endif %}
+{% set forecast = raw.get('grid_import') %}
+{% set forecast = forecast if forecast is mapping else {} %}
+{% set forecast_at = fallback_time(forecast.get('observed_at')) | from_json %}
+{% set forecast_until = fallback_time(forecast.get('valid_until')) | from_json %}
+{% set forecast_slots = forecast.get('slots') %}
+{% set imports = namespace(rows=[]) %}
+{% if forecast_at is not none and forecast_until is not none and forecast_at <= clock < forecast_until
+ and forecast_slots is sequence and forecast_slots is not string and forecast_slots is not mapping
+ and forecast_slots | length <= 196 %}
+{% for slot in forecast_slots if slot is mapping %}
+{% set start = fallback_time(slot.get('start')) | from_json %}
+{% set end = fallback_time(slot.get('end')) | from_json %}
+{% set power = slot.get('import_kw') %}
+{% if start is not none and end is not none and end > [start, clock] | max
+ and power is number and power is not boolean and is_number(power) and power >= 0 %}
+{% set imports.rows = imports.rows + [{'start': start, 'end': end, 'power': power}] %}
+{% endif %}
+{% endfor %}
+{% endif %}
+{{ {'state': state if state in ['ACTIVE', 'OFF'] else 'UNAVAILABLE', 'target': target,
+ 'rows': plan.rows | sort(attribute='start'), 'coverage': coverage if plan.rows else none,
+ 'imports': imports.rows | sort(attribute='start')} | to_json }}
+{%- endmacro %}
+
+{% macro dess_window(dess, start, end) -%}
+{% set schedule %}
+{% if dess.state == 'OFF' %}
+Dynamic ESS aus
+{% elif dess.state != 'ACTIVE' %}
+Dynamic ESS nicht verfügbar
+{% else %}
+{% set trends = {'CHARGE': 'Ziel steigt', 'HOLD': 'Ziel bleibt',
+ 'DISCHARGE': 'Ziel sinkt', 'UNKNOWN': 'Trend unbekannt'} %}
+{% set cells = namespace(labels=[]) %}
+{% for row in dess.rows %}
+{% set left = [start, row.start] | max %}
+{% set right = [end, row.end] | min %}
+{% if left < right %}
+{% set label -%}
+**{{ trends[row.trend] }}** · {{ row.target }} %{% if left != start or right != end %} · {{ berlin_time(left) }} – {{ berlin_time(right) }}{% endif %}
+{%- endset %}
+{% set cells.labels = cells.labels + [label] %}
+{% endif %}
+{% endfor %}
+{{ cells.labels | join(' / ') if cells.labels else 'Keine Fahrplandaten' }}
+{% endif %}
+{% endset %}
+{% set imports = namespace(labels=[]) %}
+{% for row in dess.imports %}
+{% set left = [start, row.start] | max %}
+{% set right = [end, row.end] | min %}
+{% if left < right %}
+{% set label -%}
+{{ '%.2f' | format(row.power) }} kW{% if left != start or right != end %} · {{ berlin_time(left) }} – {{ berlin_time(right) }}{% endif %}
+{%- endset %}
+{% set imports.labels = imports.labels + [label] %}
+{% endif %}
+{% endfor %}
+{{ schedule | trim }}{% if imports.labels %}<br>Netzbezug gesamt (Prognose) {{ imports.labels | join(' / ') }}{% endif %}
 {%- endmacro %}
 
 {% macro snapshot(view='main', day_offset=0) -%}
@@ -318,10 +534,63 @@ Geplant **{{ '%.3f' | format(ev.planned_kwh) }} kWh** von {{ '%.3f' | format(ev.
  and states(status_entity) == s.observed_at and elapsed is not none and 0 <= elapsed <= 30 %}
 {% set status_state = states[status_entity] %}
 {% set status_attrs = status_state.attributes if status_state is defined and status_state is not none else {} %}
+{% set telemetry_age = s.telemetry_age_s + elapsed if status_ok
+ and s.telemetry_age_s is number and s.telemetry_age_s is not boolean
+ and is_number(s.telemetry_age_s) and s.telemetry_age_s >= 0 else none %}
+{% set price_age = s.price_age_s + elapsed if status_ok
+ and s.price_age_s is number and s.price_age_s is not boolean
+ and is_number(s.price_age_s) and s.price_age_s >= 0 else none %}
+{% set telemetry_ok = status_ok and s.telemetry_availability == 'online'
+ and telemetry_age is not none and telemetry_age <= 30 %}
+{% set price_fresh = price_age is not none and price_age <= 600 %}
+{% set price_ok = price_fresh and s.current_price_eur_per_kwh is number and s.current_price_eur_per_kwh is not boolean
+ and is_number(s.current_price_eur_per_kwh) %}
 {% if view == 'house_battery' %}
 {{ house_battery(status_ok, status_attrs, clock) }}
 {% elif view == 'ev_fallback' %}
 {{ ev_fallback(status_ok, status_attrs, clock) }}
+{% elif view == 'at_glance_ev' %}
+{% set preview = status_attrs.get('ev_fallback_preview') %}
+{{ tesla_measurement(preview if status_ok and preview is mapping else {}, clock) | trim }}
+
+{% set power_ok = telemetry_ok and s.ev_power_kw is number and s.ev_power_kw is not boolean
+ and is_number(s.ev_power_kw) and s.ev_power_kw >= 0 %}
+{% set wallbox = 'Ladeende' if s.ev_state == 'CHARGED' else ev_states.get(s.ev_state, 'Zustand unbekannt') %}
+{% if telemetry_ok and s.ev_state == 'CHARGING' %}
+<ha-alert alert-type="success">Wallbox lädt{% if power_ok %} · {{ '%.2f' | format(s.ev_power_kw) }} kW{% endif %}</ha-alert>
+{% else %}
+**Wallbox** · {{ wallbox if telemetry_ok else 'Messwerte nicht verfügbar' }}{% if power_ok %} · {{ '%.2f' | format(s.ev_power_kw) }} kW{% endif %}.
+{% endif %}
+{% elif view == 'at_glance_energy' %}
+{% for key, label in [('battery_soc', 'Hausakku'), ('min_soc', 'Mindest-SoC')] %}
+{% set value = s[key] %}
+**{{ label }}** · {{ ('%g' | format(value)) ~ ' %' if telemetry_ok and value is number
+ and value is not boolean and is_number(value) and 0 <= value <= 100 else 'unbekannt' }}
+
+{% endfor %}
+**Tibber jetzt** · {{ ('%.2f' | format(s.current_price_eur_per_kwh * 100)) ~ ' ct/kWh' if price_ok else 'nicht verfügbar' }}
+
+{% set power = status_attrs.get('power_now') %}
+{% set power = power if status_ok and power is mapping else {} %}
+{% set power_at = fallback_time(power.get('observed_at')) | from_json %}
+{% if power_at is not none and 0 <= clock - power_at <= 30 %}
+{% for key, positive, negative, zero in [('grid_kw', 'Netzbezug jetzt', 'Netzeinspeisung jetzt', 'Netzleistung'),
+ ('battery_kw', 'Hausakku lädt', 'Hausakku entlädt', 'Hausakku-Leistung')] %}
+{% set value = power.get(key) %}
+{% if value is number and value is not boolean and is_number(value) %}
+**{{ positive if value > 0 else negative if value < 0 else zero }}** · {{ '%.2f' | format(value | abs) }} kW
+
+{% endif %}
+{% endfor %}
+{% endif %}
+{% set dess = read_dynamic_ess(status_ok, status_attrs, clock) | from_json %}
+{% if dess.state == 'ACTIVE' %}
+<ha-alert alert-type="info">Dynamic ESS aktiv{% if dess.target is not none %} · Ziel {{ dess.target }} %{% endif %}{% if dess.coverage is not none %} · Fahrplan bis {{ berlin_time(dess.coverage, true) }}{% else %} · kein veröffentlichter Fahrplan{% endif %}</ha-alert>
+{% elif dess.state == 'OFF' %}
+**Dynamic ESS aus**
+{% else %}
+**Dynamic ESS nicht verfügbar**
+{% endif %}
 {% else %}
 {% set p = namespace(data={}) %}
 {% for key in ['schema_version', 'status', 'reason', 'created_at', 'valid_until',
@@ -334,17 +603,6 @@ Geplant **{{ '%.3f' | format(ev.planned_kwh) }} kWh** von {{ '%.3f' | format(ev.
 {% set created = as_datetime(p.created_at, none) if p.created_at is string else none %}
 {% set until = as_datetime(p.valid_until, none) if p.valid_until is string else none %}
 {% set plan_age = clock - as_timestamp(created) if created is not none and created.tzinfo is not none else none %}
-{% set telemetry_age = s.telemetry_age_s + elapsed if status_ok
- and s.telemetry_age_s is number and s.telemetry_age_s is not boolean
- and is_number(s.telemetry_age_s) and s.telemetry_age_s >= 0 else none %}
-{% set price_age = s.price_age_s + elapsed if status_ok
- and s.price_age_s is number and s.price_age_s is not boolean
- and is_number(s.price_age_s) and s.price_age_s >= 0 else none %}
-{% set telemetry_ok = status_ok and s.telemetry_availability == 'online'
- and telemetry_age is not none and telemetry_age <= 30 %}
-{% set price_fresh = price_age is not none and price_age <= 600 %}
-{% set price_ok = price_fresh and s.current_price_eur_per_kwh is number and s.current_price_eur_per_kwh is not boolean
- and is_number(s.current_price_eur_per_kwh) %}
 {% set plan_fresh = p.schema_version == 1 and p.schema_version is not boolean
  and p.status in statuses and states(plan_entity) == p.status
  and plan_age is not none and 0 <= plan_age <= 180 %}
@@ -516,6 +774,8 @@ Altersangaben enthalten die seit observed_at verstrichene Zeit. Die Statusmeldun
 {% set infeasible = aligned and identified and plan_ok and p.status == 'PLAN_INFEASIBLE' and known_reason
  and telemetry_ok and price_ok and p.cycles is sequence and p.cycles is not string and p.cycles is not mapping
  and p.cycles | length == 0 and deadline_ts is not none and deadline_ts > clock %}
+{% set dess_present = 'dynamic_ess' in status_attrs %}
+{% set dess = read_dynamic_ess(status_ok, status_attrs, clock) | from_json if dess_present else none %}
 {% if view == 'summary' %}
 {% if blocked and identified %}
 <ha-alert alert-type="warning">Plan gesperrt — {{ reasons[p.reason] }}.</ha-alert>
@@ -556,9 +816,36 @@ EV-Preisgrenze: {{ ev_cap }} EUR/kWh
 Shadow schlägt EV-Ladung vor. Die ESS-Regelung bleibt beim bestehenden Regler.
 {% elif not tariff.ok %}
 Strompreise nicht verfügbar oder veraltet.
+{% if dess_present %}
+
+{% if dess.state == 'ACTIVE' %}
+{% set midnight = local_now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=day_offset) %}
+{% set day_start = as_timestamp(midnight) %}
+{% set day_end = as_timestamp(midnight + timedelta(days=1)) %}
+{% set windows = namespace(rows=[]) %}
+{% for row in dess.rows %}
+{% set left = [row.start, day_start] | max %}
+{% set right = [row.end, day_end] | min %}
+{% if left < right %}
+{% set windows.rows = windows.rows + [{'left': left, 'right': right}] %}
+{% endif %}
+{% endfor %}
+{% if windows.rows %}
+| Zeit (Berlin) | Dynamic ESS |
+| --- | --- |
+{% for window in windows.rows -%}
+| {{ berlin_time(window.left) }} – {{ berlin_time(window.right) }} | {{ dess_window(dess, window.left, window.right) | trim }} |
+{% endfor %}
+{% else %}
+Keine Fahrplandaten für Dynamic ESS.
+{% endif %}
+{% else %}
+{{ dess_window(dess, clock, clock) | trim }}.
+{% endif %}
+{% endif %}
 {% else %}
 {% set day = local_now.date() + timedelta(days=day_offset) %}
-{% set house = read_house_battery(status_ok, status_attrs, clock) | from_json %}
+{% set house = read_house_battery(status_ok, status_attrs, clock) | from_json if not dess_present else none %}
 {% set fallback = read_ev_fallback(status_ok, status_attrs, clock) | from_json %}
 {% set table = namespace(rows=[]) %}
 {# Include the published current total only during its half-open tariff slot. #}
@@ -585,7 +872,7 @@ Strompreise nicht verfügbar oder veraltet.
 {% endfor %}
 {% endif %}
 {% if not comparison_ready and not infeasible %}
-{% set labels = 'Plan nicht verfügbar' %}
+{% set labels = 'Kein Tesla-Ladefenster' if fallback.get('state') in ['BELOW_CAP', 'FALLBACK', 'PARTIAL'] else 'Plan nicht verfügbar' %}
 {% elif slot >= deadline_ts %}
 {% set labels = 'Außerhalb des Planungsfensters' %}
 {% elif proposal.labels %}
@@ -602,7 +889,7 @@ Strompreise nicht verfügbar oder veraltet.
 {% set end = [cycle.end, slot_end] | min %}
 {% if start < end %}
 {% set label -%}
-**Tesla-Fallback** {{ berlin_time(start) }} – {{ berlin_time(end) }}{% if cycle.above %} · über Wunschpreis{% endif %}
+**Tesla-Fallback** {{ berlin_time(start) }} – {{ berlin_time(end) }}{% if cycle.power is not none %} · {{ '%.2f' | format(cycle.power) }} kW{% endif %}{% if cycle.above %} · über Wunschpreis{% endif %}
 {%- endset %}
 {% set alternative.labels = alternative.labels + [label] %}
 {% endif %}
@@ -610,26 +897,28 @@ Strompreise nicht verfügbar oder veraltet.
 {% if alternative.labels %}
 {% set labels = (labels ~ ' / ' if proposal.labels else '') ~ alternative.labels | join(' / ') %}
 {% endif %}
-{% set house_label = 'Nicht verfügbar' %}
-{% if house.state == 'PLANNED' %}
+{% set battery_label = 'Nicht verfügbar' %}
+{% if dess_present %}
+{% set battery_label = dess_window(dess, slot, slot_end) | trim %}
+{% elif house.state == 'PLANNED' %}
 {% set house_start = [house.times.start, slot] | max %}
 {% set house_end = [house.times.end, slot_end] | min %}
-{% set house_label -%}
+{% set battery_label -%}
 {% if house_start < house_end -%}
 **Mindest-SoC {{ house.target_min_soc }} %**{% if house_start != slot or house_end != slot_end %} · {{ berlin_time(house_start) }} – {{ berlin_time(house_end) }}{% endif %}
 {%- else -%}—{%- endif %}
 {%- endset %}
 {% elif house.state in ['TARGET_ALREADY_MET', 'MIN_SOC_ALREADY_AT_TARGET', 'NO_CHEAP_WINDOW'] %}
-{% set house_label = '—' %}
+{% set battery_label = '—' %}
 {% endif %}
 {% set row -%}
-| {{ '**Aktuell** ' if current else '' }}{{ berlin_time(slot) }} – {{ berlin_time(slot_end) }} | {{ '%.6f' | format(price) }} | {{ labels }} | {{ house_label }} |
+| {{ '**Aktuell** ' if current else '' }}{{ berlin_time(slot) }} – {{ berlin_time(slot_end) }} | {{ '%.6f' | format(price) }} | {{ labels }} | {{ battery_label }} |
 {%- endset %}
 {% set table.rows = table.rows + [row] %}
 {% endif %}
 {% endfor %}
 {% if table.rows %}
-| Zeit (Berlin) | Tibber EUR/kWh | Tesla-Vorschlag | Hausakku-Vorschlag |
+| Zeit (Berlin) | Tibber EUR/kWh | Tesla-Vorschlag | {{ 'Dynamic ESS' if dess_present else 'Hausakku-Vorschlag' }} |
 | --- | ---: | --- | --- |
 {{ table.rows | join('\n') }}
 {% else %}

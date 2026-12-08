@@ -76,9 +76,11 @@ test('generated controller reports an open journal without writing to the wallbo
     class extends Date { static now() { return now; } });
   const [left, right] = send({ topic: 'TICK' })[0];
   for (const request of [left, right]) send({ ...request, error: { code: 'ENOENT' } });
-  assert.equal(shared.size, 0);
+  assert.equal(shared.has('essWallboxTestResult'), false);
+  assert.equal(shared.get('essWallboxTestActive').active, false);
   send({ topic: 'IO_ERROR' });
-  assert.equal(shared.size, 0);
+  assert.equal(shared.has('essWallboxTestResult'), false);
+  assert.equal(shared.get('essWallboxTestActive').active, false);
 
   // A control phase can enter recovery after reboot with a test left in its journal.
   contextValues.clear();

@@ -1,0 +1,269 @@
+{%- set status_entity = 'sensor.ess_tesla_auto_status' -%}
+
+{%- set phases = {
+  'BOOTING': 'Startprüfung',
+  'IDLE': 'Bereit oder wartend',
+  'SAVING': 'Ausgangsstrom sichern',
+  'SETTING_CURRENT': 'Sollstrom einstellen',
+  'STARTING': 'Ladestart wird geprüft',
+  'RUNNING': 'Ladevorgang aktiv',
+  'ADJUSTING': 'Sollstrom anpassen',
+  'STOPPING': 'Stopp wird geprüft',
+  'RESTORING': 'Ausgangsstrom wiederherstellen',
+  'CLEARING': 'Vorgang abschließen',
+  'RECOVERY': 'Manuelle Prüfung erforderlich',
+} -%}
+
+{%- set reasons = {
+  'WAITING_FOR_JOURNAL': 'Wiederherstellungsdaten werden eingelesen',
+  'SAVING_BASELINE': 'Ausgangsstrom wird im Journal gesichert',
+  'AWAITING_CURRENT': 'Wartet auf Rückmeldung zum Sollstrom',
+  'AWAITING_CHARGING': 'Wartet auf Rückmeldung zum Ladestart',
+  'CHARGING_CONFIRMED': '',
+  'DISABLED': 'Automatik aus',
+  'LIVE_DISABLED_OR_LIMITS_INVALID': 'Lokale Freigaben oder Leistungsgrenzen fehlen',
+  'SNAPSHOT_UNAVAILABLE': 'Aktuelle Planungsdaten fehlen',
+  'SETTINGS_INVALID': 'Ladeeinstellungen sind ungültig',
+  'WAITING_FOR_PLUG': 'Wartet auf ein angestecktes Fahrzeug',
+  'WAITING_FOR_SOC': 'Wartet auf einen aktuellen gemessenen Tesla-Ladestand',
+  'TELEMETRY_UNAVAILABLE': 'Aktuelle Wallbox- oder Netzmesswerte fehlen',
+  'VEHICLE_NOT_CONNECTED_AND_STOPPED': 'Wartet auf ein verbundenes Fahrzeug und eine gestoppte Wallbox',
+  'PRICE_UNAVAILABLE': 'Aktuelle Strompreise fehlen',
+  'PRICE_COVERAGE_INCOMPLETE': 'Das Ladefenster ist noch nicht vollständig bepreist',
+  'GRID_LIMIT': 'Die verfügbare Netzleistung reicht zum Laden nicht aus',
+  'WAITING_FOR_SLOT': 'Wartet auf das nächste geplante Ladeintervall',
+  'COOLDOWN': 'Wartezeit zwischen zwei Ladevorgängen',
+  'TARGET_REACHED': 'Ziel-Ladestand erreicht',
+  'DEADLINE_PASSED': 'Ladefenster abgelaufen',
+  'ENERGY_METER_STALLED': 'Wallbox-Energiezähler steht trotz bestätigter Ladung still',
+  'ENERGY_METER_FAULT': 'Wallbox-Energiezähler unplausibel',
+  'EXTERNAL_MODE': 'Wallbox-Modus extern geändert',
+  'EXTERNAL_STOP': 'Manueller Stopp erkannt',
+  'EXTERNAL_START': 'Manueller Ladestart erkannt',
+  'EXTERNAL_CURRENT': 'Sollstrom extern geändert',
+  'PLUG_CONTINUITY_LOST': 'Steckverbindung kann nicht durchgehend bestätigt werden',
+  'CURRENT_ABOVE_SETPOINT': 'Gemeldeter Ladestrom über dem Sollstrom',
+  'CURRENT_NOT_CONFIRMED': 'Sollstrom nicht bestätigt',
+  'CHARGING_NOT_CONFIRMED': 'Ladestart nicht bestätigt',
+  'STOP_NOT_CONFIRMED': 'Stopp nicht bestätigt',
+  'WALLBOX_STATUS': 'Wallbox meldet einen unerwarteten Betriebszustand',
+  'IO_ERROR': 'Fehler beim Zugriff auf die Wallbox oder das Journal',
+  'JOURNAL_INVALID': 'Wiederherstellungsdaten ungültig',
+  'PENDING_JOURNAL': 'Wiederherstellung offen',
+  'JOURNAL_SAVE_NOT_CONFIRMED': 'Speichern des Journals nicht bestätigt',
+  'JOURNAL_CLEAR_NOT_CONFIRMED': 'Abschluss des Journals nicht bestätigt',
+  'RESTORE_LIMIT_CHANGED': 'Wallbox-Stromgrenze für Wiederherstellung zu niedrig',
+  'RESTORE_NOT_CONFIRMED': 'Wiederhergestellter Sollstrom nicht bestätigt',
+  'RESTORE_UNSAFE': 'Wallbox-Zustand erlaubt keine Wiederherstellung',
+  'RECOVERY_CONFIRMED': 'Manueller Abgleich bestätigt',
+  'CLOCK_CHANGED': 'Systemzeit geändert',
+  'SHORT_TEST_ACTIVE': 'Kurzer Wallbox-Test ist aktiv',
+  'WRITER_CONFLICT': 'Ein weiterer Controller beansprucht die Wallbox',
+  'JOURNAL_WRITE_UNKNOWN': 'Bestätigung des Journals fehlt',
+} -%}
+
+{%- set commissioning_labels = {
+  'LOCAL_DISABLED': 'Lokaler Betrieb in Node-RED deaktiviert',
+  'COMMISSIONING_UNCONFIRMED': 'Gemeinsame Inbetriebnahme offen',
+  'INDEPENDENT_STOP_UNCONFIRMED': 'Unabhängiger Stopp noch nicht bestätigt',
+  'SHORT_TEST_NOT_DISABLED': 'Kurzer Wallbox-Test muss deaktiviert sein',
+  'LIMITS_INVALID': 'Netz-, Phasen- oder Wallbox-Grenzen fehlen oder sind ungültig',
+  'SHORT_TEST_ACTIVE': 'Kurzer Wallbox-Test ist aktiv',
+  'WRITER_CONFLICT': 'Ein weiterer Controller beansprucht die Wallbox',
+  'JOURNAL_WRITE_UNKNOWN': 'Bestätigung des Journals fehlt',
+} -%}
+
+{%- macro iso_utc(value) -%}
+  {{- value if value is string
+    and value | length == 24
+    and value is match('^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{3}Z$')
+    and as_datetime(value, none) is not none else '' -}}
+{%- endmacro -%}
+
+{%- macro fresh_time(value) -%}
+  {%- set timestamp = iso_utc(value) -%}
+  {%- if timestamp and 0 <= as_timestamp(now()) - as_timestamp(timestamp) < 25 -%}
+    {{- timestamp -}}
+  {%- endif -%}
+{%- endmacro -%}
+
+{%- macro status_time(payload) -%}
+  {%- if payload is mapping and payload.get('schema_version') is integer
+      and payload.schema_version == 1 and payload.get('enabled') is boolean -%}
+    {{- fresh_time(payload.get('observed_at')) -}}
+  {%- endif -%}
+{%- endmacro -%}
+
+{%- macro confirmed_enable() -%}
+  {%- set timestamp = fresh_time(states(status_entity)) -%}
+  {%- set enabled = state_attr(status_entity, 'enabled') -%}
+  {%- if timestamp and timestamp == state_attr(status_entity, 'observed_at') and enabled is boolean -%}
+    {{- 'on' if enabled else 'off' -}}
+  {%- else -%}
+    unknown
+  {%- endif -%}
+{%- endmacro -%}
+
+{%- macro command_json(action) -%}
+  {%- set at = as_datetime(as_timestamp(now())).isoformat(timespec='milliseconds') -%}
+  {%- set request = namespace(id='') -%}
+  {%- for _ in range(32) -%}
+    {%- set request.id = request.id ~ ('0123456789abcdef' | random) -%}
+  {%- endfor -%}
+  {{- {
+    'schema_version': 1,
+    'action': action,
+    'requested_at': at[:-6] ~ 'Z',
+    'request_id': request.id,
+  } | to_json -}}
+{%- endmacro -%}
+
+{%- macro status_attributes(payload) -%}
+  {%- set timestamp = status_time(payload) -%}
+  {%- if not timestamp -%}
+    {{- {} | to_json -}}
+  {%- else -%}
+    {%- set phase = payload.get('phase') -%}
+    {%- set reason = payload.get('reason') -%}
+    {%- set blockers = payload.get('commissioning_blockers') -%}
+    {%- set fields = namespace(values=[
+      ('schema_version', 1),
+      ('observed_at', timestamp),
+      ('enabled', payload.enabled),
+      ('phase', phase if phase is string and phase in phases else 'UNKNOWN'),
+      ('reason', reason if reason is string and reason in reasons else 'UNKNOWN'),
+    ]) -%}
+    {%- for key in ['commissioning_ready', 'above_wish', 'stopped', 'plug_connected'] -%}
+      {%- set value = payload.get(key) -%}
+      {%- set fields.values = fields.values + [(key, value if value is boolean else none)] -%}
+    {%- endfor -%}
+    {%- set allowed_blockers = namespace(values=[]) -%}
+    {%- if blockers is sequence and blockers is not string and blockers is not mapping -%}
+      {%- for code in commissioning_labels if code in blockers[:16] -%}
+        {%- set allowed_blockers.values = allowed_blockers.values + [code] -%}
+      {%- endfor -%}
+    {%- endif -%}
+    {%- set fields.values = fields.values + [('commissioning_blockers', allowed_blockers.values)] -%}
+    {%- for key, minimum, maximum in [
+      ('real_soc_pct', 0, 100), ('estimated_soc_pct', 0, 100), ('target_soc_pct', 0, 100),
+      ('baseline_current_a', 6, 32),
+      ('actual_power_w', 0, 100000), ('planned_power_w', 0, 11000),
+      ('delivered_kwh', 0, 1000), ('remaining_kwh', 0, 1000),
+      ('partial_energy_kwh', 0, 1000), ('planned_energy_kwh', 0, 1000),
+      ('current_price_eur_per_kwh', -1000, 1000), ('wish_price_eur_per_kwh', -1000, 1000),
+      ('next_price_eur_per_kwh', -1000, 1000), ('planned_cost_eur', -10000, 10000),
+    ] -%}
+      {%- set value = payload.get(key) -%}
+      {%- set valid = value is number and value is not boolean and minimum <= value <= maximum -%}
+      {%- set fields.values = fields.values + [(key, value if valid else none)] -%}
+    {%- endfor -%}
+    {%- for key in [
+      'real_soc_observed_at', 'tariff_fetched_at', 'next_start', 'next_end', 'deadline',
+      'current_interval_start', 'current_interval_end',
+    ] -%}
+      {%- set at = iso_utc(payload.get(key)) -%}
+      {%- set valid = at and (key not in ['real_soc_observed_at', 'tariff_fetched_at'] or at <= timestamp) -%}
+      {%- set fields.values = fields.values + [(key, at if valid else none)] -%}
+    {%- endfor -%}
+    {%- set rows = payload.get('cycles') -%}
+    {%- set cycles = namespace(values=[], last_end='') -%}
+    {%- if rows is sequence and rows is not string and rows is not mapping and rows | length <= 97 -%}
+      {%- for row in rows if row is mapping -%}
+        {%- set start = iso_utc(row.get('start')) -%}
+        {%- set end = iso_utc(row.get('end')) -%}
+        {%- set numbers = namespace(valid=true) -%}
+        {%- for key, low, high in [('energy_kwh',0,11), ('price_eur_per_kwh',-1000,1000),
+                                    ('cost_eur',-11000,11000), ('above_wish_kwh',0,11)] -%}
+          {%- set value = row.get(key) -%}
+          {%- if value is not number or value is boolean or not (low <= value <= high) -%}
+            {%- set numbers.valid = false -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {%- if numbers.valid and start and end and cycles.last_end <= start < end and timestamp < end
+                and row.above_wish_kwh <= row.energy_kwh -%}
+          {%- set cycles.values = cycles.values + [dict(start=start,end=end,energy_kwh=row.energy_kwh,
+            price_eur_per_kwh=row.price_eur_per_kwh,cost_eur=row.cost_eur,above_wish_kwh=row.above_wish_kwh)] -%}
+          {%- set cycles.last_end = end -%}
+        {%- endif -%}
+      {%- endfor -%}
+    {%- endif -%}
+    {{- dict(fields.values + [('cycles',cycles.values)]) | to_json -}}
+  {%- endif -%}
+{%- endmacro -%}
+
+{%- macro local_time(value) -%}
+  {%- set at = iso_utc(value) -%}
+  {{- as_local(as_datetime(at)).strftime('%d.%m.%Y %H:%M') if at else '—' -}}
+{%- endmacro -%}
+
+{%- macro measure(key, unit, scale=1, digits=2) -%}
+  {%- set value = state_attr(status_entity, key) -%}
+  {{- (value / scale) | round(digits) ~ ' ' ~ unit
+      if value is number and value is not boolean and is_number(value) else '—' -}}
+{%- endmacro -%}
+
+{%- macro interval(start, end) -%}
+  {%- set start = iso_utc(start) -%}
+  {%- set end = iso_utc(end) -%}
+  {{- local_time(start) ~ ' bis ' ~ local_time(end) if start and end and start < end else '—' -}}
+{%- endmacro -%}
+
+{%- macro operation_card() -%}
+{%- set enabled = confirmed_enable() -%}
+{%- if enabled == 'unknown' -%}
+**Status nicht verfügbar · Stoppstatus unbekannt**
+
+Bei einem erforderlichen Stopp die Wallbox direkt bedienen und prüfen.
+{%- else -%}
+{%- set phase = state_attr(status_entity, 'phase') -%}
+{%- set reason = state_attr(status_entity, 'reason') -%}
+{%- set explanation = reasons.get(reason, 'Unbekannter Betriebsgrund') -%}
+{%- set stopped = state_attr(status_entity, 'stopped') -%}
+{%- set stop_confirmed = stopped is sameas true and phase in ['IDLE', 'RESTORING', 'CLEARING', 'RECOVERY'] -%}
+{%- set connected = state_attr(status_entity, 'plug_connected') -%}
+{%- set wallbox_text = 'Stopp bestätigt' if stop_confirmed
+    else 'Ladung gemeldet' if stopped is sameas false else 'Stoppstatus unbekannt' -%}
+{%- set plug_text = 'Angesteckt' if connected is sameas true
+    else 'Abgesteckt' if connected is sameas false else 'Unbekannt' -%}
+{%- set tariff_time = iso_utc(state_attr(status_entity, 'tariff_fetched_at')) -%}
+{%- set next_start = iso_utc(state_attr(status_entity, 'next_start')) -%}
+{%- set next_end = iso_utc(state_attr(status_entity, 'next_end')) -%}
+{%- set now_s = as_timestamp(now()) -%}
+{%- set plan_active = next_start and next_end and next_start < next_end and now_s < as_timestamp(next_end) -%}
+{%- set plan_running = plan_active and as_timestamp(next_start) <= now_s -%}
+{%- set commissioning = state_attr(status_entity, 'commissioning_ready') -%}
+{%- set blockers = state_attr(status_entity, 'commissioning_blockers') or [] -%}
+{%- set soc_time = iso_utc(state_attr(status_entity, 'real_soc_observed_at')) -%}
+{%- set real_soc = measure('real_soc_pct', '%', digits=1) if soc_time else '—' -%}
+**{{ phases.get(phase, 'Unbekannter Betriebszustand') }}**{% if explanation %} · {{ explanation }}{% endif %}
+
+**Wallbox** {{ wallbox_text }} · **Steckverbindung** {{ plug_text }}
+{% if commissioning is not sameas true %}
+**Inbetriebnahme gesperrt**{% for code in blockers if code in commissioning_labels %}
+- {{ commissioning_labels[code] }}{% endfor %}
+{% endif %}
+- **Gemessen (Tesla Fleet)** {{ real_soc }}{% if real_soc != '—' %} · {{ local_time(soc_time) }}{% endif %}
+- **Geschätzt aus Wallboxenergie** {{ measure('estimated_soc_pct', '%', digits=1) }} · **Ziel-Ladestand** {{ measure('target_soc_pct', '%', digits=1) }}
+- **Leistung** {{ measure('actual_power_w', 'kW', 1000) }} gemessen · {{ measure('planned_power_w', 'kW', 1000) }} geplant
+- **Energie** {{ measure('delivered_kwh', 'kWh') }} gemessen · {{ measure('planned_energy_kwh', 'kWh') }} geplant
+- **Noch benötigt** {{ measure('remaining_kwh', 'kWh') }} · **Planlücke** {{ measure('partial_energy_kwh', 'kWh') }}
+- **Aktuelles Tarifintervall** {{ interval(state_attr(status_entity, 'current_interval_start'), state_attr(status_entity, 'current_interval_end')) }}
+- **{{ 'Geplanter Ladeabschnitt jetzt' if plan_running else 'Nächstes Ladeintervall' }}** {{ interval(next_start, next_end) if plan_active else '—' }} · **Ladeende spätestens** {{ local_time(state_attr(status_entity, 'deadline')) }}
+- **Aktueller Tarif** {{ measure('current_price_eur_per_kwh', '€/kWh', digits=4) }} · **Wunschpreis** {{ measure('wish_price_eur_per_kwh', '€/kWh', digits=4) }}
+- **Preisstand** {{ local_time(tariff_time) }}{% if tariff_time %} · {{ (now_s - as_timestamp(tariff_time)) | int }} s alt{% endif %}
+- **{{ 'Tarif dieses Ladeabschnitts' if plan_running else 'Tarif nächstes Intervall' }}** {{ measure('next_price_eur_per_kwh', '€/kWh', digits=4) if plan_active else '—' }} · **Geplante Kosten** {{ measure('planned_cost_eur', '€') }}
+{% set cycles = state_attr(status_entity, 'cycles') or [] %}
+{% if cycles %}
+**Geplante Ladeabschnitte**
+{% for row in cycles %}
+- {{ interval(row.start, row.end) }} · {{ row.energy_kwh | round(2) }} kWh · {{ row.price_eur_per_kwh | round(4) }} €/kWh · {{ row.cost_eur | round(2) }} €{% if row.above_wish_kwh > 0 %} · {{ row.above_wish_kwh | round(2) }} kWh über Wunschpreis{% endif %}
+{% endfor %}
+{% endif %}
+{% if state_attr(status_entity, 'above_wish') is sameas true %}
+**Über Wunschpreis eingeplant.**
+{% endif %}
+{%- if phase == 'RECOVERY' or reason in ['EXTERNAL_MODE', 'EXTERNAL_STOP', 'EXTERNAL_START', 'EXTERNAL_CURRENT'] %}
+Die Wallbox vor einer erneuten Freigabe direkt prüfen.
+{%- endif -%}
+{%- endif -%}
+{%- endmacro -%}

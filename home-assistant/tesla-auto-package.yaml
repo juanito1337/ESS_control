@@ -1,0 +1,66 @@
+# Optionales Paket für die Tesla-Ladeautomatik. Benötigt custom_templates/tesla_auto.jinja.
+mqtt:
+  sensor:
+    - name: Tesla Automatik Status
+      unique_id: ess_tesla_auto_status
+      default_entity_id: sensor.ess_tesla_auto_status
+      state_topic: ess_control/cerbo/tesla_auto/status
+      json_attributes_topic: ess_control/cerbo/tesla_auto/status
+      availability_topic: ess_control/cerbo/tesla_auto/status
+      qos: 1
+      expire_after: 25
+      value_template: >-
+        {% from 'tesla_auto.jinja' import status_time %}
+        {{ status_time(value_json | default(none)) or 'unknown' }}
+      availability_template: >-
+        {% from 'tesla_auto.jinja' import status_time %}
+        {{ 'online' if status_time(value_json | default(none)) else 'offline' }}
+      json_attributes_template: >-
+        {% from 'tesla_auto.jinja' import status_attributes %}
+        {{ status_attributes(value_json | default(none)) }}
+
+template:
+  - switch:
+      - name: Tesla Automatik freigeben
+        unique_id: ess_tesla_auto_enabled
+        default_entity_id: switch.ess_tesla_auto_enabled
+        icon: mdi:ev-station
+        optimistic: false
+        availability: >-
+          {% from 'tesla_auto.jinja' import confirmed_enable %}
+          {{ confirmed_enable() in ['on', 'off'] }}
+        state: >-
+          {% from 'tesla_auto.jinja' import confirmed_enable %}
+          {{ confirmed_enable() }}
+        turn_on:
+          - action: mqtt.publish
+            data:
+              topic: ess_control/cerbo/tesla_auto/command
+              qos: 1
+              retain: false
+              payload: >-
+                {% from 'tesla_auto.jinja' import command_json %}
+                {{ command_json('ENABLE') }}
+        turn_off:
+          - action: mqtt.publish
+            data:
+              topic: ess_control/cerbo/tesla_auto/command
+              qos: 1
+              retain: false
+              payload: >-
+                {% from 'tesla_auto.jinja' import command_json %}
+                {{ command_json('DISABLE') }}
+    button:
+      - name: Tesla Automatik stoppen
+        unique_id: ess_tesla_auto_stop
+        default_entity_id: button.ess_tesla_auto_stop
+        icon: mdi:stop-circle-outline
+        press:
+          - action: mqtt.publish
+            data:
+              topic: ess_control/cerbo/tesla_auto/command
+              qos: 1
+              retain: false
+              payload: >-
+                {% from 'tesla_auto.jinja' import command_json %}
+                {{ command_json('STOP') }}

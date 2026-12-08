@@ -1,0 +1,2 @@
+type: custom:ess-charge-forecast
+entity: sensor.ess_shadow_status

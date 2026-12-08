@@ -1,15 +1,12 @@
 # ESS Shadow · Paket für Cerbo GX und Home Assistant
 
-Der Shadow-Flow schlägt Ladeintervalle für die Wallbox vor. In Home Assistant
-zeigt **Preise & Ladeplan** je Tibber-Zeitfenster den Preis und die zeitlich
-passende Ladeempfehlung. Die Karte **Hausakku** zeigt
-die geplante Anhebung und den Rücksetzzeitpunkt. Tatsächliche Ladevorgänge
-stehen im **Verlauf**.
-**Ladepreisgrenzen** nimmt Tesla- und Hausakku-Grenzen in ct/kWh an.
-Unter **Tesla-Fallback einstellen** stellst du Ziel, Zeitfenster und
-die nutzbare Akkukapazität ein. Node-RED speichert und bestätigt die Werte.
-Die Wallbox und das ESS laufen während der Beobachtung mit ihren bestehenden
-Reglern.
+In **Preise & Ladeplan** siehst du aktuelle Messwerte, Tibber-Preise, den
+Dynamic-ESS-Fahrplan des Cerbo und den Tesla-Vorschlag. Die Hausakku-Regel
+mit 80 % steht als theoretischer Vergleich auf einer eigenen Karte. Der
+Graph zeigt alle günstigen Fenster und den geschätzten Ladeverlauf.
+**Ladepreisgrenzen** und **Tesla-Fallback einstellen** nehmen Preis, Ziel,
+Zeitfenster und nutzbare Kapazität entgegen. Die Wallbox und das ESS
+laufen mit ihren bestehenden Reglern.
 
 ## Node-RED gemeinsam aktualisieren
 
@@ -90,6 +87,56 @@ MQTT-Rechtevorlage für die sechs Einstellungen und den Tesla-SoC steht in
 ersten Einstellungsänderung liest die alte Flow-Version das neue Journalformat
 nicht; für eine Rückkehr die zuvor gesicherten Einstellungsdateien verwenden.
 
+### Modell für die Hausakku-Vorschau
+
+Der Shadow-Flow liest die in Victron eingestellte Akkukapazität in kWh,
+das AC-Ladelimit in kW und den Systemwirkungsgrad aus Dynamic ESS. Die
+Ladekurve verwendet für Netzladung die von Venus abgeleitete einseitige
+Ladeeffizienz. Fehlende Werte lassen sich als reine Rechenwerte im
+`LOCAL CONFIG` ergänzen. Positive, bestätigte Werte verwenden.
+
+| Optionaler Rechenwert | Einheit |
+| --- | --- |
+| `HOUSE_FORECAST_CAPACITY_KWH` | Nutzbare Kapazität in kWh |
+| `HOUSE_FORECAST_MAX_AC_CHARGE_KW` | Maximal angenommene AC-Ladeleistung in kW |
+| `HOUSE_FORECAST_ONE_WAY_EFFICIENCY` | Lade-Wirkungsgrad als Faktor von 0,75 bis 1 |
+
+Bei `null` gilt der ausgelesene Wert des Cerbo. Die Felder verändern
+nur die Simulation. Alle veröffentlichten Intervalle bis zur Hausakku-
+Preisgrenze bleiben sichtbar. Die Vorschau belegt die günstigsten davon
+bis zum Ziel und zeigt eine mögliche Fehlmenge am Ende des Tarifs.
+
+### Dynamic ESS und optionale VRM-Prognose
+
+Der neue Block **Dynamic ESS · read-only local schedule** liest die fest
+zugeordneten lokalen System- und Settings-Pfade von Venus OS. Die bisherigen
+13 individuellen Dienstbindungen bleiben erhalten. Die zusätzlichen Custom
+Inputs lesen SoC-Ziele und Leistung und sind bereits mit ihren festen Pfaden
+konfiguriert. Sie gehören zur mit Venus OS Large gelieferten
+Victron-Node-RED-Palette. In **VRM → Dynamic ESS → Schedule** lässt sich beim
+gemeinsamen Test die lokal sichtbare Zeitspanne mit dem Portal vergleichen.
+
+Die lokale Ansicht braucht keinen VRM-Token. Wer zusätzlich den
+**prognostizierten Netzbezug** im Dashboard und in der Tesla-Vorschau
+verwenden möchte, setzt im Prozessumfeld von Node-RED diese zwei Variablen
+und startet den Dienst kontrolliert neu:
+
+| Variable | Wert |
+| --- | --- |
+| `ESS_VRM_SITE_ID` | Numerische Installations-ID in der VRM-Portal-Adresse, nicht die GX-VRM-Portal-ID |
+| `ESS_VRM_ACCESS_TOKEN` | Zugriffstoken für ein VRM-Konto mit Leserechten auf dieser Installation |
+
+Den Token außerhalb exportierter Flows und Backups mit Weitergabe speichern.
+Der optionale Knoten fragt einmal alle fünf Minuten die Statistik ab, die
+auch im VRM-Dashboard verwendet wird. Der Typ `dynamic_ess` wird vom Portal
+verwendet und steht nicht in der öffentlichen Typenliste des Stats-Endpunkts.
+Ein Fehler oder fehlende Werte lassen den lokalen Fahrplan bestehen. Pro
+Tarifintervall mit vollständiger Prognose reserviert die Tesla-Vorschau den
+größeren Wert aus erwartetem Netzbezug und statischer Hausreserve, innerhalb
+der vorhandenen Phasengrenzen. Netzbezug ist hier die Prognose der gesamten
+Anlage. Sie kann auch bereits erwartete Fahrzeugnutzung enthalten.
+[Victron zur VRM-Authentifizierung](https://vrm-api-docs.victronenergy.com/)
+
 ## Home Assistant aktualisieren
 
 1. `Home-Assistant/config/custom_templates/ess_shadow.jinja` nach
@@ -104,6 +151,17 @@ nicht; für eine Rückkehr die zuvor gesicherten Einstellungsdateien verwenden.
    kopieren. Die HA-Konfiguration prüfen und Home Assistant neu starten,
    damit die MQTT-Eingabefelder angelegt werden. Bei der Ersteinrichtung
    das Paket nach **Home-Assistant/README.md** einbinden.
+
+### Graph ergänzen
+
+Die JavaScript-Datei aus `Home-Assistant/config/www` nach `/config/www`
+kopieren. In den Dashboard-Ressourcen einmal
+`/local/ess-charge-forecast.js?v=1` als **JavaScript-Modul** hinterlegen.
+Anschließend im Reiter **Preise & Ladeplan** eine manuelle Karte anlegen
+und `Home-Assistant/ess-shadow-chart-card.yaml` einfügen. Ein bestehendes
+`www`-Verzeichnis braucht dafür keinen Neustart. Den Browser nach dem
+Hinzufügen der Ressource neu laden.
+[Home Assistant zur Ressourcenregistrierung](https://contributors.home-assistant.io/frontend/custom-ui/resources/)
 
 ## Tesla-Ladestand und Ausweichvorschau einrichten
 
@@ -131,8 +189,8 @@ mit 90 % Ladewirkungsgrad. Er belegt zuerst die günstigsten Slots und
 verwendet oberhalb des Wunschpreises nur die noch fehlende Menge, ohne zweite
 Preisgrenze. Fehlen veröffentlichte Preise, frische Fahrzeugdaten oder genug
 Ladeleistung, zeigt die Karte den Grund bzw. die fehlende Energiemenge.
-Die Tabelle markiert Fenster über dem Wunschpreis; Standardplan und
-Hausakku-Vorschau bleiben getrennt. Der Ausweichplan schaltet nichts.
+Die Tabelle markiert Fenster über dem Wunschpreis und zeigt mögliche
+Überschneidungen mit Dynamic ESS. Die Auswahl bleibt eine Vorschau.
 
 ## Bei der ersten Beobachtung
 
@@ -144,11 +202,11 @@ Hausakku-Vorschau bleiben getrennt. Der Ausweichplan schaltet nichts.
   dabei. Der Plan verwendet derzeit 10 kWh bis zur nächsten Werktagsfrist
   um 07:00 Uhr, die eingestellte Tesla-Preisgrenze und maximal 11 kW
   innerhalb der konfigurierten Anschlussgrenzen.
-- Der Hausakku-Vorschlag nimmt das erste zusammenhängende günstige Fenster.
-  Er sieht die Rückkehr zum beobachteten Mindest-SoC vor, sobald der Tarif
-  die Grenze übersteigt oder die veröffentlichten Preise enden.
-  Die Hausakku- und Tesla-Vorschläge werden unabhängig berechnet. Die
-  tatsächliche Ladeleistung ergibt sich im ESS-Betrieb.
+- Bei Dynamic ESS im Modus Auto stehen die verfügbaren SoC-Ziele und
+  der Zeitbereich des lokalen Fahrplans im Dashboard. In der separaten
+  Vergleichskarte stehen Anhebung und Rückkehr zum beobachteten Mindest-SoC
+  nach der theoretischen Preisregel. Die tatsächliche Leistung steht bei den
+  Messwerten.
 - Bei `PRICE_GRAPHQL_UNAUTHORIZED` den lokalen Tibber-Bearer-Token prüfen.
   Den Token und rohe HTTP-Antworten privat lassen.
 - Die Geräteabnahme erfolgt zusammen am Cerbo. Das Paket wurde lokal mit

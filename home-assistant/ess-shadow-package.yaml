@@ -290,6 +290,16 @@ mqtt:
       availability_topic: ess_control/cerbo/availability
       expire_after: 30
 
+script:
+  ess_tesla_preview_neu_planen:
+    alias: Vorschau ab jetzt neu planen
+    description: Frischen Tesla-Ladestand abfragen und ein neues Vorschaufenster starten.
+    icon: mdi:calendar-refresh
+    mode: single
+    max_exceeded: silent
+    sequence:
+      - action: ess_tesla_soc.refresh_preview
+
 # Merge only these exclusions with any existing recorder configuration. Numeric
 # sensors keep normal history; the two changing JSON bridges are diagnostics.
 recorder:

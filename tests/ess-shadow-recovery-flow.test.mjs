@@ -305,6 +305,7 @@ test('manual controls are local-only and recovery files use dedicated binary pat
   }
   assert.equal(graph.filter(n => n.type.startsWith('victron-output')).length, 0);
   const mqttInputTargets = graph.filter(n => n.type === 'mqtt in').flatMap(n => n.wires.flat());
-  assert.deepEqual(new Set(mqttInputTargets), new Set(['shadow-price-settings', 'shadow-tesla-soc']));
-  assert.equal(graph.filter(n=>n.type.startsWith('victron-input')).length,13);
+  assert.deepEqual(new Set(mqttInputTargets),
+    new Set(['shadow-price-settings', 'shadow-tesla-soc', 'shadow-tesla-preview-replan']));
+  assert.equal(graph.filter(n=>n.type.startsWith('victron-input-') && n.type !== 'victron-input-custom').length,13);
 });

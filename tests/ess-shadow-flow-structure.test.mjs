@@ -35,22 +35,22 @@ const priceBody = () => ({ data: { viewer: { homes: [{ currentSubscription: { pr
 } } }] } } });
 
 // Importers remap graph references, never arbitrary JavaScript strings.
-function importGraph(remapped) {
-  const ids = new Map(flow.map((node, index) => [node.id, remapped ? `import-${index}` : node.id]));
-  const nodes = structuredClone(flow).map(node => ({ ...node, id: ids.get(node.id),
+function importGraph(remapped, source) {
+  const ids = new Map(source.map((node, index) => [node.id, remapped ? `import-${index}` : node.id]));
+  const nodes = structuredClone(source).map(node => ({ ...node, id: ids.get(node.id),
     ...(node.z && { z: ids.get(node.z) }),
     ...(node.broker && { broker: ids.get(node.broker) }),
     ...(node.wires && { wires: node.wires.map(output => output.map(id => ids.get(id))) }),
     ...(node.scope && { scope: node.scope.map(id => ids.get(id)) }),
   }));
-  assert.equal(new Set(ids.values()).size, flow.length);
-  for (const node of flow.filter(n => n.type === 'function')) {
+  assert.equal(new Set(ids.values()).size, source.length);
+  for (const node of source.filter(n => n.type === 'function')) {
     assert.equal(nodes.find(n => n.id === ids.get(node.id)).func, node.func);
   }
   return { nodes, ids };
 }
-function harness(remapped = false) {
-  const { nodes, ids } = importGraph(remapped);
+function harness(remapped = false, source = flow) {
+  const { nodes, ids } = importGraph(remapped, source);
   const graph = new Map(nodes.map(node => [node.id, node]));
   // These tests isolate the existing observer. Settings disk/ack behavior is
   // exercised by ess-price-settings tests and the generated integration tests.
@@ -58,11 +58,13 @@ function harness(remapped = false) {
     ready: true, evMaxPriceEurPerKwh: 0.30, houseBatteryMaxPriceEurPerKwh: null,
   }]]);
   const shared = new Map();
+  const processVariables = new Map();
   let now = NOW;
   return {
     nodes,
     get runtime() { return values.get('essShadow'); },
     setWallboxTestResult(value) { shared.set('essWallboxTestResult', value); },
+    setProcessVariable(name, value) { processVariables.set(name, value); },
     time(value) { now = value; },
     // Model Core's scoped delivery, then execute the generated wired adapter.
     // The envelope's source is the actual emitting graph node, after import.
@@ -90,6 +92,7 @@ function harness(remapped = false) {
         msg: cloneEnvelope(message), Buffer,
         flow: { get: key => values.get(key), set: (key, value) => values.set(key, value) },
         global: { get: key => shared.get(key) },
+        env: { get: key => processVariables.get(key) },
         Date: class extends Date { static now() { return now; } },
         node: { status() {} },
       }));
@@ -287,7 +290,7 @@ for (const remapped of [false, true]) {
   });
 }
 
-test('shadow flow has no hardware writer and permits only settings and Tesla telemetry inputs', () => {
+test('shadow flow has no hardware writer and accepts only fixed settings, telemetry and preview inputs', () => {
   assert.equal(flow.filter(n => n.type.startsWith('victron-output-')).length, 0);
   const settingsTopics = [
     'ess_control/cerbo/settings/ev_max_price_ct_per_kwh/set',
@@ -298,11 +301,134 @@ test('shadow flow has no hardware writer and permits only settings and Tesla tel
     'ess_control/cerbo/settings/ev_fallback_usable_capacity_kwh/set',
   ];
   const socTopic = 'ess_control/cerbo/telemetry/tesla_soc';
-  assert.deepEqual(flow.filter(n => n.type === 'mqtt in').map(n => n.topic), [socTopic, ...settingsTopics]);
+  const previewTopics = ['ess_control/cerbo/preview/tesla/replan',
+    'ess_control/cerbo/preview/tesla/soc/response'];
+  assert.equal(byId.get('shadow-mqtt-broker').protocolVersion, '5',
+    'retain-as-published requires MQTT 5, including messages sent after subscription');
+  assert.deepEqual(flow.filter(n => n.type === 'mqtt in').map(n => n.topic), [socTopic, ...previewTopics, ...settingsTopics]);
   assert.deepEqual(flow.find(n => n.topic === socTopic).wires, [['shadow-tesla-soc']]);
+  for (const topic of previewTopics) {
+    const input = flow.find(n => n.topic === topic);
+    assert.deepEqual(input.wires, [['shadow-tesla-preview-replan']]);
+    assert.equal(input.rap, true, 'retained flag must survive delivery to validation');
+    assert.equal(input.rh, 2, 'old retained commands must not be replayed on subscription');
+  }
   assert.ok(flow.filter(n => /command|\/set|\/start|\/stop/i.test(n.topic ?? ''))
     .every(n => settingsTopics.includes(n.topic)));
   assert.ok(flow.every(n => !Object.hasOwn(n, 'initial')));
+});
+
+for (const remapped of [false, true]) test(`explicit preview refresh works after a connected restart (${remapped ? 'remapped' : 'original'})`, () => {
+  const h = ready(configured(harness(remapped)));
+  h.runtime.evFallbackConfig = { evFallbackEnabled: true, evFallbackHours: 6,
+    evFallbackTargetSoc: 70, evFallbackUsableCapacityKwh: 75 };
+  h.runtime.teslaSoc = { value: 44, observedAtMs: NOW - 1000, cableConnected: true };
+  const physical = plain(h.runtime.teslaPlug);
+  const ledger = plain(h.runtime.ledger.record);
+  assert.equal(physical.pluggedAtMs, null);
+  const requestId = '0123456789abcdef0123456789abcdef';
+  const begin = { topic: 'ess_control/cerbo/preview/tesla/replan', retain: false,
+    payload: JSON.stringify({ schema_version: 1, request_id: requestId,
+      requested_at: new Date(NOW).toISOString() }) };
+  const accepted = h.run('shadow-tesla-preview-replan', begin);
+  let status = payloads(publish(h, h.run('shadow-planner', accepted)))
+    .find(m => m.topic === 'ess_control/cerbo/status').payload;
+  assert.equal(status.ev_fallback_preview.state, 'REFRESHING_SOC');
+  assert.deepEqual(plain(h.runtime.teslaPlug), physical);
+  h.time(NOW + 2000); refreshSamples(h, NOW + 2000);
+  const response = { topic: 'ess_control/cerbo/preview/tesla/soc/response', retain: false,
+    payload: JSON.stringify({ schema_version: 1, request_id: requestId, status: 'ok',
+      soc: 45, observed_at: new Date(NOW + 1000).toISOString(), cable_connected: true }) };
+  const updated = h.run('shadow-tesla-preview-replan', response);
+  status = payloads(publish(h, h.run('shadow-planner', updated)))
+    .find(m => m.topic === 'ess_control/cerbo/status').payload;
+  assert.equal(status.ev_fallback_preview.state, 'BELOW_CAP');
+  assert.equal(status.ev_fallback_preview.vehicle_soc, 45);
+  assert.equal(status.ev_fallback_preview.soc_observed_at, new Date(NOW + 1000).toISOString());
+  assert.equal(status.ev_fallback_preview.window_source, 'MANUAL');
+  assert.equal(status.ev_fallback_preview.window_started_at, new Date(NOW).toISOString());
+  assert.equal(status.ev_fallback_preview.plugged_at, null);
+  assert.equal(status.ev_fallback_preview.deadline, new Date(NOW + 6 * 3_600_000).toISOString());
+  assert.ok(status.ev_fallback_preview.cycles.length > 0);
+  assert.equal(h.runtime.teslaSoc.value, 44, 'one-shot response does not rewrite the passive measurement');
+  assert.deepEqual(plain(h.runtime.ledger.record), ledger, 'manual preview does not rewrite confirmed charging history');
+  assert.equal(h.run('shadow-tesla-preview-replan', response), null, 'duplicate reply does not restart the window');
+  const passive = h.run('shadow-tesla-soc', { topic: 'ess_control/cerbo/telemetry/tesla_soc',
+    payload: JSON.stringify({ schema_version: 1, soc: 90, observed_at: new Date(NOW + 1500).toISOString(), cable_connected: true }) });
+  h.runtime.lastStatusPublishedAtMs = null;
+  status = payloads(publish(h, h.run('shadow-planner', passive)))
+    .find(m => m.topic === 'ess_control/cerbo/status').payload;
+  assert.equal(status.ev_fallback_preview.vehicle_soc, 45, 'uncorrelated passive source cannot replace the confirmed vehicle sample');
+  assert.equal(status.ev_fallback_preview.last_soc_report.soc, 45);
+  h.time(NOW + 2100);
+  h.run('shadow-router', { event: { type: 'SAMPLE', key: 'evStatus', value: 0, observedAtMs: NOW + 2100 } });
+  h.time(NOW + 2200);
+  h.run('shadow-router', { event: { type: 'SAMPLE', key: 'evStatus', value: 6, observedAtMs: NOW + 2200 } });
+  h.time(NOW + 2200);
+  status = payloads(publish(h, h.run('shadow-planner', { event: { type: 'TICK' } })))
+    .find(m => m.topic === 'ess_control/cerbo/status').payload;
+  assert.equal(status.ev_fallback_preview.state, 'WAITING_FOR_SOC');
+  assert.equal(status.ev_fallback_preview.window_source, undefined);
+  assert.equal(status.ev_fallback_preview.cycles.length, 0, 'a new physical session cannot use the old explicit sample');
+  assert.equal(h.run('shadow-tesla-preview-replan', response), null);
+  h.time(NOW + 2300);
+  const freshSoc = h.run('shadow-tesla-soc', { topic: 'ess_control/cerbo/telemetry/tesla_soc',
+    payload: JSON.stringify({ schema_version: 1, soc: 45, observed_at: new Date(NOW + 2300).toISOString(), cable_connected: true }) });
+  h.runtime.lastStatusPublishedAtMs = null;
+  status = payloads(publish(h, h.run('shadow-planner', freshSoc)))
+    .find(m => m.topic === 'ess_control/cerbo/status').payload;
+  assert.equal(status.ev_fallback_preview.state, 'BELOW_CAP', 'new physical sessions still support automatic preview');
+  assert.equal(status.ev_fallback_preview.plugged_at, new Date(NOW + 2200).toISOString());
+  assert.equal(status.ev_fallback_preview.window_source, undefined);
+  h.run('shadow-config', {}, 'initialize');
+  assert.equal(h.run('shadow-tesla-preview-replan', response), null, 'pre-deploy reply cannot recreate a cleared request');
+});
+
+test('buffered replan requests cannot cross boot or connection epochs', () => {
+  const request = requestedAtMs => ({ topic: 'ess_control/cerbo/preview/tesla/replan', retain: false,
+    payload: JSON.stringify({ schema_version: 1, request_id: 'fedcba9876543210fedcba9876543210',
+      requested_at: new Date(requestedAtMs).toISOString() }) });
+  for (const breakKind of ['boot', 'disconnect', 'gap', 'inputFault']) {
+    const h = ready(configured());
+    let oldClick = NOW - 1000;
+    if (breakKind === 'disconnect') {
+      h.time(NOW + 500);
+      h.run('shadow-router', { event: { type: 'SAMPLE', key: 'evStatus', value: 0, observedAtMs: NOW + 500 } });
+      h.time(NOW + 1000);
+      h.run('shadow-router', { event: { type: 'SAMPLE', key: 'evStatus', value: 6, observedAtMs: NOW + 1000 } });
+    } else if (breakKind === 'gap') {
+      oldClick = NOW + 30_000;
+      h.time(NOW + 31_000);
+      h.run('shadow-router', { event: { type: 'SAMPLE', key: 'evStatus', value: 6, observedAtMs: NOW + 31_000 } });
+    } else if (breakKind === 'inputFault') {
+      h.time(NOW + 500);
+      h.core({ error: { source: { id: 'shadow-input-evStatus' }, message: 'test failure' } });
+      h.time(NOW + 1000);
+      h.run('shadow-router', { event: { type: 'SAMPLE', key: 'evStatus', value: 6, observedAtMs: NOW + 1000 } });
+    }
+    assert.equal(h.run('shadow-tesla-preview-replan', request(oldClick)), null, breakKind);
+    assert.equal(h.runtime.teslaPreviewReplan ?? null, null, breakKind);
+  }
+});
+
+for (const phase of ['PENDING', 'READY']) test(`evStatus input fault immediately invalidates an active ${phase} manual preview`, () => {
+  const h = ready(configured());
+  const requestId = '00112233445566778899aabbccddeeff';
+  h.run('shadow-tesla-preview-replan', { topic: 'ess_control/cerbo/preview/tesla/replan',
+    payload: JSON.stringify({ schema_version: 1, request_id: requestId, requested_at: new Date(NOW).toISOString() }) });
+  const response = { topic: 'ess_control/cerbo/preview/tesla/soc/response',
+    payload: JSON.stringify({ schema_version: 1, request_id: requestId, status: 'ok',
+      soc: 45, observed_at: new Date(NOW + 1).toISOString(), cable_connected: true }) };
+  if (phase === 'READY') { h.time(NOW + 1000); h.run('shadow-tesla-preview-replan', response); }
+  assert.equal(h.runtime.teslaPreviewReplan.phase, phase);
+  h.time(NOW + 2000);
+  const delayedTick = h.core({ error: { source: { id: 'shadow-input-evStatus' }, message: 'test input fault' } });
+  assert.equal(h.runtime.teslaPreviewReplan.phase, 'FAILED', 'fault invalidation cannot wait for a later planner tick');
+  h.time(NOW + 3000);
+  h.run('shadow-router', { event: { type: 'SAMPLE', key: 'evStatus', value: 6, observedAtMs: NOW + 3000 } });
+  h.run('shadow-planner', delayedTick);
+  assert.equal(h.run('shadow-tesla-preview-replan', response), null);
+  assert.equal(h.runtime.teslaPreviewReplan.phase, 'FAILED', 'a restored sample cannot hide the observed input break');
 });
 
 test('generated Shadow flow observes a plug, ingests fresh SoC and publishes a separate fallback preview', () => {
@@ -336,9 +462,243 @@ test('generated Shadow flow observes a plug, ingests fresh SoC and publishes a s
   assert.ok(!Object.hasOwn(preview, 'actions'));
 });
 
-test('all real services and credentials are blank in the generated artifact', () => {
-  assert.ok(flow.filter(n => n.type.startsWith('victron-input-')).every(n => n.service === ''));
-  assert.equal(/Bearer |Authorization|com\.victronenergy|serialNumber|deviceSerial/i.test(bytes), false);
+test('generated Shadow publisher reports Tesla price windows on the existing status topic when unplugged', () => {
+  const h = configured(harness(false, buildEssShadowFlow()));
+  boot(h, '{broken', null);
+  samples(h, 0, NOW, 0);
+  h.run('shadow-router', { event: { type: 'SAMPLE', key: 'evStatus', value: 0, observedAtMs: NOW } });
+  const request = h.run('shadow-tibber-request');
+  const body = priceBody();
+  const info = body.data.viewer.homes[0].currentSubscription.priceInfo;
+  info.today = [{ startsAt: '2026-11-01T22:00:00Z', total: 0.45 }];
+  info.tomorrow = [
+    { startsAt: '2026-11-01T23:00:00Z', total: 0.3 },
+    { startsAt: '2026-11-02T00:00:00Z', total: -0.06 },
+    { startsAt: '2026-11-02T01:00:00Z', total: 0.42 },
+  ];
+  const event = h.run('shadow-tibber-response', { ...request, statusCode: 200, payload: body });
+  const outgoing = payloads(publish(h, h.run('shadow-planner', event)));
+  assert.deepEqual(outgoing.map(message => message.topic), ['ess_control/cerbo/status', 'ess_control/cerbo/plan']);
+  const status = outgoing[0].payload;
+  assert.equal(status.availability, 'offline');
+  assert.equal(status.ev_connected, false);
+  assert.equal(status.plan_status, 'PLAN_INVALID');
+  assert.deepEqual(outgoing[1].payload.cycles, []);
+  assert.deepEqual(status.ev_price_opportunities, {
+    schema_version: 1, state: 'READY', observed_at: '2026-11-01T22:00:00.000Z',
+    fetched_at: '2026-11-01T22:00:00.000Z', valid_until: '2026-11-01T22:10:00.000Z',
+    coverage_end: '2026-11-02T02:00:00.000Z', price_limit_eur_per_kwh: 0.3,
+    windows: [{
+      id: 'ts-1793574000000', start: '2026-11-01T23:00:00.000Z', end: '2026-11-02T01:00:00.000Z',
+      min_price_eur_per_kwh: -0.06, max_price_eur_per_kwh: 0.3,
+    }],
+  });
+});
+
+for (const outage of [false, true]) test(`generated Shadow publisher retains the ongoing Tesla window across a midnight tariff refresh (${outage ? 'after failed poll' : 'healthy poll'})`, () => {
+  const h = configured(harness(false, buildEssShadowFlow()));
+  h.time(Date.parse('2026-11-29T22:59:45Z'));
+  boot(h, '{broken', null);
+  const projectStatus = event => {
+    const output = payloads(publish(h, h.run('shadow-planner', event)));
+    return output.find(message => message.topic === 'ess_control/cerbo/status').payload.ev_price_opportunities;
+  };
+  const fetchStatus = (now, today, tomorrow) => {
+    h.time(Date.parse(now));
+    const request = h.run('shadow-tibber-request');
+    const body = priceBody();
+    const info = body.data.viewer.homes[0].currentSubscription.priceInfo;
+    info.today = today.map(([startsAt, total]) => ({ startsAt, total }));
+    info.tomorrow = tomorrow.map(([startsAt, total]) => ({ startsAt, total }));
+    const event = h.run('shadow-tibber-response', { ...request, statusCode: 200, payload: body });
+    return projectStatus(event);
+  };
+  const before = fetchStatus('2026-11-29T22:59:45Z', [
+    ['2026-11-29T21:00:00Z', 0.45], ['2026-11-29T22:00:00Z', -0.08],
+  ], [
+    ['2026-11-29T23:00:00Z', 0.18], ['2026-11-30T00:00:00Z', 0.28],
+    ['2026-11-30T01:00:00Z', 0.2], ['2026-11-30T02:00:00Z', 0.4],
+  ]);
+  const refreshedPrices = [
+    ['2026-11-29T23:00:00Z', 0.2], ['2026-11-30T00:00:00Z', 0.55],
+    ['2026-11-30T01:00:00Z', 0.17], ['2026-11-30T02:00:00Z', 0.4],
+  ];
+  if (outage) {
+    h.time(Date.parse('2026-11-29T23:00:00Z'));
+    const request = h.run('shadow-tibber-request');
+    const event = h.run('shadow-tibber-response', { ...request, statusCode: 500 });
+    assert.deepEqual(projectStatus(event), {
+      schema_version: 1, state: 'UNAVAILABLE', observed_at: '2026-11-29T23:00:00.000Z',
+      fetched_at: null, valid_until: null, coverage_end: null, price_limit_eur_per_kwh: 0.3, windows: [],
+    });
+  }
+  const after = fetchStatus('2026-11-29T23:00:15Z', refreshedPrices, []);
+  const repeated = fetchStatus('2026-11-29T23:05:15Z', refreshedPrices, []);
+  assert.equal(before.windows[0].start, '2026-11-29T22:00:00.000Z');
+  for (const result of [after, repeated]) {
+    assert.deepEqual(result.windows[0], {
+      id: before.windows[0].id, start: '2026-11-29T22:00:00.000Z', end: '2026-11-30T00:00:00.000Z',
+      min_price_eur_per_kwh: -0.08, max_price_eur_per_kwh: 0.2,
+    });
+    assert.equal(result.windows[1].start, '2026-11-30T01:00:00.000Z');
+    assert.equal(result.windows[1].max_price_eur_per_kwh, 0.17);
+  }
+  assert.equal(after.fetched_at, '2026-11-29T23:00:15.000Z');
+  assert.equal(after.valid_until, '2026-11-29T23:10:15.000Z');
+  assert.equal(after.coverage_end, '2026-11-30T03:00:00.000Z');
+});
+
+test('project the fixed read-only Venus Dynamic ESS schedule through the generated Shadow flow', () => {
+  const h = ready(configured(harness(true)));
+  const HOUR = 3_600_000;
+  const iso = ms => new Date(ms).toISOString();
+  const send = (key, payload) => {
+    const node = byId.get('shadow-dess-input-' + key);
+    assert.equal(node?.type, 'victron-input-custom');
+    assert.deepEqual(node.wires, [['shadow-dess-collect']]);
+    h.run('shadow-dess-collect', { topic: node.name, payload, _private: 'source envelope' });
+  };
+  const row = (index, startMs, target, legacy) => {
+    send(index + '-start', startMs / 1000);
+    send(index + '-duration', 3600);
+    send(index + '-target', target);
+    send(index + '-legacy', legacy);
+  };
+  const project = () => {
+    h.runtime.lastStatusPublishedAtMs = null;
+    h.run('shadow-planner', { event: { type: 'TICK' } });
+    const [runtime] = h.run('shadow-publish', { kind: 'STATUS' });
+    return JSON.parse(runtime.find(msg => msg.topic.endsWith('/status')).payload).dynamic_ess;
+  };
+  send('mode', 1);
+  send('active', 1);
+  send('target', 60.5);
+  row(13, NOW, 60.5, 60);
+  row(14, NOW + HOUR, 0, 70);
+  row(46, NOW + 3 * HOUR, 80, 80);
+  h.time(NOW + 3000);
+  assert.deepEqual(project(), {
+    state: 'ACTIVE', observed_at: iso(NOW), target_soc: 60.5,
+    slots: [
+      { start: iso(NOW), end: iso(NOW + HOUR), target_soc: 60.5, trend: 'CHARGE' },
+      { start: iso(NOW + HOUR), end: iso(NOW + 2 * HOUR), target_soc: 70, trend: 'CHARGE' },
+    ],
+    coverage_end: iso(NOW + 2 * HOUR),
+  });
+  row(40, NOW + HOUR / 2, 90, 90);
+  assert.deepEqual(project().slots, [], 'a partial update clears the snapshot temporarily');
+  h.time(NOW + 6000);
+  assert.deepEqual(project().slots, [], 'overlapping rows cannot prove a schedule');
+  send('mode', 0);
+  assert.equal(project().state, 'OFF');
+  h.time(NOW + 130_000);
+  assert.equal(project().state, 'UNAVAILABLE');
+});
+
+test('project signed measured grid and battery power only when all needed readings are fresh', () => {
+  const h = ready();
+  const write = (key, payload) => h.run('shadow-dess-collect', { topic: 'DESS ' + key, payload });
+  const status = () => {
+    h.runtime.lastStatusPublishedAtMs = null;
+    h.run('shadow-planner', { event: { type: 'TICK' } });
+    const [runtime] = h.run('shadow-publish', { kind: 'STATUS' });
+    return JSON.parse(runtime.find(msg => msg.topic.endsWith('/status')).payload).power_now;
+  };
+  write('battery-power', -3000);
+  write('grid-phases', 3);
+  write('grid-l1', 1000);
+  write('grid-l2', -200);
+  assert.deepEqual(status(), { observed_at: new Date(NOW).toISOString(), grid_kw: null, battery_kw: -3 });
+  write('grid-l3', 400);
+  assert.equal(status().grid_kw, 1.2);
+  h.time(NOW + 31_000);
+  assert.equal(status(), undefined);
+});
+
+test('the generated flow replans all cheap house windows using configured Victron charge values', () => {
+  const h = ready();
+  const HOUR = 3_600_000;
+  const iso = ms => new Date(ms).toISOString();
+  const inputs = { 'battery-capacity': 20, 'battery-charge-limit': 5, 'system-efficiency': 80 };
+  for (const [key, payload] of Object.entries(inputs)) {
+    const input = byId.get('shadow-dess-input-' + key);
+    assert.equal(input?.type, 'victron-input-custom');
+    h.run('shadow-dess-collect', { topic: input.name, payload });
+  }
+  const request = h.run('shadow-tibber-request');
+  const body = priceBody();
+  const info = body.data.viewer.homes[0].currentSubscription.priceInfo;
+  info.today = [0.41, 0.29, 0.40, 0.25, 0.50, 0.33, 0.45, 0.50, 0.49]
+    .map((total, index) => ({ total, startsAt: iso(NOW + index * HOUR) }));
+  h.run('shadow-tibber-response', { ...request, statusCode: 200, payload: body });
+  const forecast = cap => {
+    h.runtime.houseBatteryConfig.maxPriceEurPerKwh = cap;
+    h.runtime.lastStatusPublishedAtMs = null;
+    const messages = payloads(publish(h, h.run('shadow-planner', { event: { type: 'PLAN_TICK' } })));
+    return messages.find(msg => msg.topic.endsWith('/status')).payload.house_battery_forecast;
+  };
+  const first = forecast(0.26);
+  assert.equal(first.state, 'PARTIAL');
+  assert.equal(first.capacity_kwh, 20);
+  assert.equal(first.max_charge_kw, 5);
+  assert.deepEqual(first.cheap_windows.map(window => window.start), [iso(NOW + 3 * HOUR)]);
+  const second = forecast(0.34);
+  assert.equal(second.state, 'READY');
+  assert.deepEqual(second.cheap_windows.map(window => window.start), [iso(NOW + HOUR), iso(NOW + 3 * HOUR), iso(NOW + 5 * HOUR)]);
+  assert.equal(second.cycles.length, 2);
+  assert.equal(second.cycles.at(-1).soc_to, 80);
+  assert.ok(second.target_at);
+  samples(h, 2);
+  h.runtime.samples.soc.value = 70;
+  const updated = forecast(0.34);
+  assert.ok(updated.required_kwh < second.required_kwh);
+  assert.equal(updated.cheap_windows.length, second.cheap_windows.length);
+  refreshSamples(h, NOW + 29_000);
+  const aboutToExpire = forecast(0.34);
+  assert.equal(aboutToExpire.valid_until, iso(NOW + 30_000));
+  assert.ok(Date.parse(aboutToExpire.tariff_valid_until) > NOW + 30_000);
+  refreshSamples(h, NOW + 30_000);
+  const expiredModel = forecast(0.34);
+  assert.equal(expiredModel.state, 'MODEL_REQUIRED');
+  assert.equal(expiredModel.cheap_windows.length, 3);
+  assert.deepEqual(expiredModel.cycles, []);
+});
+
+test('only a correlated optional VRM read adds a sanitized whole-site import forecast', () => {
+  const h = ready();
+  assert.equal(h.run('shadow-vrm-request'), null);
+  h.setProcessVariable('ESS_VRM_SITE_ID', '12345');
+  h.setProcessVariable('ESS_VRM_ACCESS_TOKEN', 'synthetic-access-token');
+  for (const [name, payload] of [['mode', 1], ['active', 1], ['target', 60]]) {
+    h.run('shadow-dess-collect', { topic: 'DESS ' + name, payload });
+  }
+  const request = h.run('shadow-vrm-request', { url: 'https://invalid.example' });
+  assert.match(request.url, /^https:\/\/vrmapi\.victronenergy\.com\/v2\/installations\/12345\/stats\?/);
+  assert.equal(request.followRedirects, false);
+  const status = () => {
+    h.runtime.lastStatusPublishedAtMs = null;
+    h.run('shadow-planner', { event: { type: 'TICK' } });
+    const [runtime] = h.run('shadow-publish', { kind: 'STATUS' });
+    return JSON.parse(runtime.find(msg => msg.topic.endsWith('/status')).payload);
+  };
+  const payload = JSON.stringify({ success: true, records: { vrm_to_grid_fc: [[NOW, -2000]], raw: 'private' } });
+  assert.equal(h.run('shadow-vrm-response', { ...request, requestId: 'obsolete', statusCode: 200, payload }), null);
+  assert.equal(status().dynamic_ess.grid_import, undefined);
+  h.run('shadow-vrm-response', { ...request, statusCode: 200, payload });
+  const resolved = status();
+  assert.deepEqual(resolved.dynamic_ess.grid_import.slots, [{
+    start: new Date(NOW).toISOString(), end: new Date(NOW + 900_000).toISOString(), import_kw: 8,
+  }]);
+  assert.doesNotMatch(JSON.stringify(resolved), /private|synthetic-access-token/);
+  const retry = h.run('shadow-vrm-request');
+  h.run('shadow-vrm-response', { requestId: retry.requestId, generation: retry.generation, statusCode: 403 });
+  assert.equal(status().dynamic_ess.grid_import, undefined);
+});
+
+test('all installation-specific services and credentials are blank', () => {
+  const ordinary = flow.filter(n => n.type.startsWith('victron-input-') && n.type !== 'victron-input-custom');
+  assert.ok(ordinary.every(n => n.service === ''));
+  assert.equal(/Bearer |serialNumber|deviceSerial/i.test(bytes), false);
   for (const node of flow) {
     assert.ok(!node.credentials || Object.values(node.credentials).every(value => value === ''));
     for (const field of ['password', 'user', 'username', 'token']) {
@@ -352,7 +712,7 @@ test('the import graph has one tab, stable unique IDs, valid wires and Core/Vict
   assert.equal(byId.size, flow.length);
   assert.deepEqual(buildEssShadowFlow().map(n => n.id), flow.map(n => n.id));
   const allowed = new Set(['tab', 'comment', 'inject', 'function', 'file', 'file in',
-    'http request', 'catch', 'status', 'debug', 'mqtt out', 'mqtt in', 'mqtt-broker',
+    'http request', 'catch', 'status', 'debug', 'mqtt out', 'mqtt in', 'mqtt-broker', 'group', 'victron-input-custom',
     'victron-input-system', 'victron-input-ess', 'victron-input-evcharger']);
   for (const node of flow) {
     assert.ok(allowed.has(node.type), node.type);
@@ -362,7 +722,8 @@ test('the import graph has one tab, stable unique IDs, valid wires and Core/Vict
 });
 
 test('all thirteen inputs select only the required read paths', () => {
-  const inputPaths = flow.filter(n => n.type.startsWith('victron-input-')).map(n => [n.type, n.path]);
+  const ordinary = flow.filter(n => n.type.startsWith('victron-input-') && n.type !== 'victron-input-custom');
+  const inputPaths = ordinary.map(n => [n.type, n.path]);
   assert.deepEqual(inputPaths, [
     ['victron-input-system', '/Dc/Battery/Soc'],
     ['victron-input-ess', '/Settings/CGwacs/BatteryLife/MinimumSocLimit'],
@@ -370,8 +731,18 @@ test('all thirteen inputs select only the required read paths', () => {
       '/Ac/L1/Power', '/Ac/L2/Power', '/Ac/L3/Power', '/Session/Energy', '/Session/Time']
       .map(path => ['victron-input-evcharger', path]),
   ]);
-  assert.ok(flow.filter(n => n.type.startsWith('victron-input-')).every(n =>
-    Object.keys(n.serviceObj).length === 0 && n.onlyChanges === false));
+  assert.ok(ordinary.every(n => Object.keys(n.serviceObj).length === 0 && n.onlyChanges === false));
+  const dess = flow.filter(n => n.type === 'victron-input-custom');
+  assert.equal(dess.length, 203);
+  assert.equal(new Set(dess.map(n => n.path)).size, dess.length);
+  for (const node of dess) {
+    const path = node.path;
+    assert.match(path, /^\/(?:Settings\/DynamicEss\/(?:Mode|BatteryCapacity|BatteryChargeLimit|SystemEfficiency|Schedule\/\d+\/(?:Start|Duration|TargetSoc|Soc))|DynamicEss\/(?:Active|TargetSoc)|Dc\/Battery\/Power|Ac\/Grid\/(?:NumberOfPhases|L[1-3]\/Power))$/);
+    assert.equal(node.service, 'com.victronenergy.' + (path.startsWith('/Settings/') ? 'settings' : 'system'));
+    assert.equal(node.onlyChanges, false);
+    assert.equal(node.g, 'shadow-dess-inputs');
+    assert.deepEqual(node.wires, [['shadow-dess-collect']]);
+  }
 });
 
 test('HTTP credentials stay in Node-RED storage and the endpoint cannot be overridden', () => {

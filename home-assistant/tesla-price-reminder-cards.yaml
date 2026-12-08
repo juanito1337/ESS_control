@@ -1,0 +1,32 @@
+# Den gesamten Block als manuelle Karte in Preise & Ladeplan hinzufügen.
+type: vertical-stack
+cards:
+  - type: markdown
+    title: Günstige Tesla-Preisfenster
+    content: |-
+      {% from 'tesla_price_reminder.jinja' import live_prices, local_time, price, price_range -%}
+      {% set prices = live_prices() | from_json -%}
+      {% if not prices -%}
+        Preisdaten sind veraltet oder fehlen.
+      {% else -%}
+        **Tesla-Wunschpreis** {{ price(prices.cap) }} €/kWh
+        {% set display = namespace(has_windows=false) %}
+        {% for window in prices.windows if as_timestamp(window.end) > prices.clock -%}
+          {% set display.has_windows = true -%}
+          - {% if as_timestamp(window.start) <= prices.clock %}Läuft bereits · belegter Abschnitt {% endif %}{{ local_time(window.start) }} bis {{ local_time(window.end) }} · {{ price_range(window) }}
+        {% endfor -%}
+        {% if not display.has_windows -%}
+          Keine günstigen Tesla-Preisfenster in den veröffentlichten Preisen.
+        {% endif %}
+        {% set midnight = now().replace(hour=0, minute=0, second=0, microsecond=0) -%}
+        {% if prices.coverage <= as_timestamp(midnight + timedelta(days=1)) -%}
+          Preise für morgen fehlen noch.
+        {% elif prices.coverage < as_timestamp(midnight + timedelta(days=2)) -%}
+          Preise für morgen liegen nur teilweise vor.
+        {% endif %}
+      {% endif %}
+  - type: entities
+    show_header_toggle: false
+    entities:
+      - entity: input_boolean.ess_tesla_price_reminder_enabled
+      - entity: input_number.ess_tesla_price_reminder_lead_minutes

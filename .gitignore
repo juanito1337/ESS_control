@@ -1,1 +1,15 @@
 .worktrees/
+
+# Local tooling, private deployments and credentials
+.superpowers/
+private-backups/
+node_modules/
+.venv/
+__pycache__/
+*.py[cod]
+.env
+.env.*
+!.env.example
+secrets.yaml
+*_cred.json
+*privat*.json

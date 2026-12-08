@@ -3,11 +3,57 @@
 Native Anzeige und Ladepreis-Einstellungen für **Home Assistant 2026.11**,
 Zeitzone **Europe/Berlin**.
 Die Hauptansicht zeigt Überblick, Ladeplanung, 24-h-Istverlauf und Diagnose.
-Die Ansicht **Preise & Ladeplan** zeigt veröffentlichte Tibber-Preise
-und die dazu passenden Ladeempfehlungen für heute und morgen. Der Hausakku
-hat eine eigene Mindest-SoC-Vorschau mit Preisgrenze, Anhebung und Rückkehr
-zum eingestellten Mindest-SoC. Die Anzeige verwendet native Home-Assistant-Karten. Shadow schlägt
-Ladeintervalle vor und die bestehenden Regler steuern die Anlage.
+**Preise & Ladeplan** stellt den Tesla-Vorschlag, den aktiven Dynamic-ESS-Fahrplan
+des Cerbo und die Tibber-Preise auf derselben Berliner Zeitachse dar. Oben stehen
+Tesla-Ladestand mit Fleet-Messzeit, Ist-Leistung der Wallbox, Hausakku-SoC,
+Mindest-SoC, gemessene Akku- und Netzleistung sowie der aktuelle Preis.
+Die Tabellen und Einstellkarten verwenden native Home-Assistant-Karten.
+Der optionale Graph ergänzt sie ohne HACS oder zusätzliche Bibliotheken.
+
+## Dynamic ESS im Ladeplan
+
+- **Dynamic ESS** folgt in Auto dem VRM-Fahrplan. Ein steigendes SoC-Ziel zeigt
+  Ladebedarf an. Die Quelle der dafür verwendeten Energie hängt von PV und
+  Anlagenbetrieb ab.
+- Die **Tesla-Vorschau** bevorzugt bei gleichem Tibber-Preis Zeitfenster mit
+  gleichbleibendem oder sinkendem Akku-Ziel. Sie beziffert verbleibende
+  Überschneidungen als geplante Tesla-Energie in kWh.
+- Ein optionaler VRM-Lesezugang liefert den prognostizierten Netzbezug der
+  gesamten Anlage. Wenn die Prognose ein Tarifintervall vollständig abdeckt,
+  begrenzt ihr höchster Intervallwert das dort für die Tesla-Vorschau verfügbare
+  Leistungsbudget. Bei Lücken gilt dort die statische Reserve.
+- Die **Hausakku-Vergleichsregel** zeigt alle günstigen Zeitfenster und
+  berechnet den modellierten Ladestand bis zum Ziel von 80 %.
+  Die tatsächliche Hausakku-Regelung läuft über Dynamic ESS. Die
+  Tesla-Vorschau und das Dashboard senden keine Ladebefehle.
+
+## Graph für Tibber und Ladeplanung
+
+1. `www/ess-charge-forecast.js` nach `/config/www/ess-charge-forecast.js`
+   kopieren. Zum vorhandenen Dashboard außerdem die aktualisierte Datei
+   `custom_templates/ess_shadow.jinja` übernehmen und
+   `homeassistant.reload_custom_templates` ausführen.
+2. Unter **Einstellungen → Dashboards → Ressourcen** einmal
+   `/local/ess-charge-forecast.js?v=1` als **JavaScript-Modul** eintragen.
+   Home Assistant benötigt einen Neustart, falls `/config/www` gerade erst
+   angelegt wurde. Danach die Browserseite neu laden.
+3. **Preise & Ladeplan** öffnen und über **Karte hinzufügen → Manuell** den
+   Inhalt von [ess-shadow-chart-card.yaml](ess-shadow-chart-card.yaml)
+   einfügen. Für die volle Breite eine zwei Spalten breite Sektion auswählen.
+
+Der Graph zeigt alle veröffentlichten Preise und markiert jedes Fenster
+bis zur Hausakku-Preisgrenze. Die Simulation verwendet nur die billigsten
+dieser Fenster, bis der fehlende Ladestand aufgeholt ist. Sie rechnet
+mit maximaler Leistung innerhalb der ausgewählten Zeit und behandelt
+Haushaltsverbrauch, Solarertrag und mögliche Leistungsdrosselung als
+außerhalb des Modells. Die Kurve steigt daher nur durch simuliertes Laden.
+Die geschätzten Kosten beziehen sich auf die modellierte Netzenergie
+einschließlich Ladeverlusten. Fehlen Gerätewerte, bleiben günstige Fenster
+sichtbar und die Ladekurve wartet auf ein vollständiges Modell.
+
+Eine bestätigte Preisänderung, ein neuer Hausakku-SoC oder ein aktualisierter
+Tibber-Tarif veranlasst den Flow, die Vorschau neu zu berechnen.
+[Home Assistant zur Registrierung lokaler Ressourcen](https://contributors.home-assistant.io/frontend/custom-ui/resources/)
 
 ## Ladepreisgrenzen einstellen
 
@@ -47,6 +93,41 @@ Ladefenster läuft bereits ab dem Einstecken. Die Vorschau zeigt den Zeitpunkt d
 letzten verwendeten Messwerts und kennzeichnet Werte, die älter als zehn Minuten
 sind, als Grundlage einer Schätzung. Ein neuerer Messwert löst eine Neuberechnung
 aus. [Tesla-Fleet-Dokumentation](https://www.home-assistant.io/integrations/tesla_fleet/#data-updates)
+
+### Vorschau ab jetzt neu planen
+
+Der neue Button fragt für den bereits konfigurierten Tesla einmal einen
+aktuellen Fleet-Ladestand ab und startet das eingestellte Vorschaufenster ab
+dem Klick. Er funktioniert auch bei unbekanntem Einsteckzeitpunkt. Die
+Wallbox muss verbunden sein und frische Messwerte liefern. Ein erfolgreicher
+Abruf benötigt einen echten Tesla-Messzeitpunkt nach dem Klick; ein unveränderter
+Prozentwert mit neuer Messzeit ist gültig.
+
+Falls das Fahrzeug schläft, wird die zugehörige native Fleet-Wake-Schaltfläche
+höchstens einmal verwendet. Fehlt sie oder begrenzt Tesla die Abfragen, zeigt
+die Vorschau die Ursache. Der Abruf dauert insgesamt höchstens zwei Minuten.
+Die passive Hintergrundabfrage bleibt bestehen. Ein eigener manueller Plan
+verwendet seinen bestätigten Messwert; verändert sich die Ladung, kann über
+denselben Button erneut geplant werden. Der Button startet keine Ladung.
+
+Zum Aktualisieren die neue `ess-shadow-package.yaml`, das gesamte Verzeichnis
+`custom_components/ess_tesla_soc` und `custom_templates/ess_shadow.jinja`
+übernehmen. Vorhandene `configuration.yaml`, Fleet-Entitätszuordnung,
+Brokerdaten und alle anderen Pakete erhalten. Home Assistant danach neu starten.
+Für ein vorhandenes Dashboard genügt die Karte aus
+[tesla-preview-button.yaml](tesla-preview-button.yaml); sie ruft das Script
+`script.ess_tesla_preview_neu_planen` direkt auf. Dadurch kann Home Assistant
+auch bei ausgefallenem MQTT einen Fehler am Button anzeigen.
+
+Auch der Shadow-Flow braucht das Update. Sein MQTT-Broker muss **MQTT V5**
+verwenden; Mosquitto 2 unterstützt das. Die beiden Eingänge sind auf
+`Retain as published` und `Retain handling: 2` eingestellt. Diese Kombination
+erhält das Retain-Kennzeichen und unterdrückt alte gespeicherte Anforderungen.
+
+Zusätzliche Rechte: Home Assistant veröffentlicht nicht gespeicherte Nachrichten
+mit QoS 1 auf `ess_control/cerbo/preview/tesla/replan` und
+`ess_control/cerbo/preview/tesla/soc/response`; der Cerbo liest beide Topics.
+Der bestehende Telemetrie- und Einstellungen-Verkehr bleibt bestehen.
 
 ### Tesla-SoC melden
 
@@ -179,11 +260,11 @@ dem 10-s-Status; die Oberfläche ist kein präziser Timer oder Steuerungsschutz.
 
 In **Preise & Ladeplan** stehen das laufende und die kommenden veröffentlichten
 Zeitfenster mit Berliner Uhrzeit und Gesamtpreis in EUR/kWh. Die Spalten
-**Tesla-Vorschlag** und **Hausakku-Vorschlag** zeigen getrennt, welches
-Preisintervall zu welchem Plan gehört. Die Tesla-Spalte zeigt die geplante
+**Tesla-Vorschlag** und **Dynamic ESS** stellen dieselben Preisintervalle gegenüber. Die Tesla-Spalte zeigt die geplante
 Leistung sowie Fallback-Intervalle mit Kennzeichnung bei Überschreitung des
-Wunschpreises. Die Hausakku-Spalte zeigt den vorgeschlagenen Mindest-SoC und bleibt
-auch bei gesperrtem Tesla-Plan auswertbar. Die Liste verwendet das
+Wunschpreises. Die Dynamic-ESS-Spalte zeigt Ziel-SoC und Richtung und bleibt auch
+bei gesperrtem Tesla-Plan auswertbar. Ältere Flows können in dieser Spalte
+weiter die bisherige Hausakku-Vorschau liefern. Die Liste verwendet das
 Tibber-Raster von 15 oder 60 Minuten. Sobald Tibber die Preise für morgen
 liefert, kommen sie bei einer der regulären Abfragen hinzu. Der aktuelle
 Preis steht weiter im Überblick. Die Preisliste ist auch bei abgestecktem
@@ -224,14 +305,9 @@ Registry-/Recorder-Zusammenführung, MQTT-Laufzeit und native Oberfläche wurden
 nicht geprüft.** Lokal: `python3 -m unittest discover -s home-assistant/tests -v`
 (ab Repositorywurzel; Testpakete siehe `requirements-test.txt`).
 
-Prüfstand vom **07.11.2026**, integrierter Stand `8b59055`: **28 Python-Prüfungen**
-für das Dashboard/Paket und **705 bestehende Node-Prüfungen** bestanden; beide
-abschließenden Läufe mit Exit 0. Die unabhängige Gesamtbranch-Prüfung meldete
-keine kritischen, wichtigen oder kleinen Befunde. Alle drei Flow-Dateien,
-Builder und Steuerungsmodule sind gegenüber dem Stand vor dem Dashboard byte-
-bzw. inhaltsgleich geblieben. Diese Nachweise ersetzen die oben offene
-installierte HA-Abnahme nicht. Die Python-Testpakete werden nur zur lokalen
-Entwicklungsprüfung benötigt, nicht zur Einrichtung in Home Assistant.
+Die Projektprüfungen verwenden Testdaten. Bei der gemeinsamen Inbetriebnahme
+die MQTT-Statusdaten, die Karte und die Auswirkung einer bestätigten
+Preisänderung gemeinsam mit den Live-Werten vergleichen.
 
 Zum Entfernen nur das hinzugefügte Dashboard, die eigene Paketdatei/-Einbindung,
 die eigene Makrodatei und die beiden hinzugefügten Recorder-Ausnahmen entfernen;

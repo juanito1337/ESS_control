@@ -7,7 +7,8 @@
     "build:cerbo-test": "node scripts/build-cerbo-test-flow.mjs",
     "build:ess-shadow": "node scripts/build-ess-shadow-flow.mjs",
     "build:wallbox-test": "node scripts/build-wallbox-test-flow.mjs",
-    "build": "npm run build:cerbo-test && npm run build:ess-shadow && npm run build:wallbox-test",
+    "build:tesla-auto": "node scripts/build-tesla-auto-flow.mjs",
+    "build": "npm run build:cerbo-test && npm run build:ess-shadow && npm run build:wallbox-test && npm run build:tesla-auto",
     "verify": "npm run build && npm test"
   }
 }

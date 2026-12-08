@@ -9,7 +9,8 @@ import test from 'node:test';
 const script = fileURLToPath(new URL('../scripts/copy-shadow-services.mjs', import.meta.url));
 const artifact = fileURLToPath(new URL('../flows-ess-shadow.json', import.meta.url));
 const build = JSON.parse(readFileSync(artifact, 'utf8'));
-const inputs = nodes => nodes.filter(node => node.type.startsWith('victron-input-'));
+const hasLocalBinding = node => ['victron-input-system', 'victron-input-ess', 'victron-input-evcharger'].includes(node.type);
+const inputs = nodes => nodes.filter(hasLocalBinding);
 const privateMarker = 'synthetic-sensitive-contents';
 
 function fixture() {
@@ -47,8 +48,8 @@ test('transfer copies remapped services and safe metadata into the clean passive
   assert.doesNotMatch(raw, /synthetic-sensitive-contents|old-wiring|remapped-input/);
   assert.equal(statSync(targetPath).mode & 0o777, 0o600);
   const prepared = JSON.parse(raw);
-  assert.deepEqual(prepared.filter(node => !node.type.startsWith('victron-input-')),
-    build.filter(node => !node.type.startsWith('victron-input-')));
+  assert.deepEqual(prepared.filter(node => !hasLocalBinding(node)),
+    build.filter(node => !hasLocalBinding(node)));
   for (const [index, node] of inputs(prepared).entries()) {
     const current = inputs(source)[index];
     assert.equal(node.service, current.service);

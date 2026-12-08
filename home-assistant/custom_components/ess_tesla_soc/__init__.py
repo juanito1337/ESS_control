@@ -12,6 +12,7 @@ from homeassistant.helpers.typing import ConfigType
 import probatio
 
 from .source import FLEET_DOMAIN, TOPIC, select_coordinator, vehicle_report
+from .refresh import PreviewRefresh
 
 DOMAIN = "ess_tesla_soc"
 SOURCE_ENTITY = "battery_level_entity"
@@ -26,9 +27,12 @@ _LOGGER = logging.getLogger(__name__)
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Periodically forward an existing coordinator snapshot without requesting one."""
+    """Register explicit refresh; forward existing snapshots on the passive timer."""
     entity_id = config[DOMAIN][SOURCE_ENTITY]
     registry = entity_registry.async_get(hass)
+    refresh = PreviewRefresh(hass, registry, entity_id)
+    hass.services.async_register(DOMAIN, "refresh_preview", refresh.async_handle,
+                                 schema=probatio.Schema({}))
     publishing = False
     publish_failed = False
 

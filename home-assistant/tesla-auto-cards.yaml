@@ -1,0 +1,27 @@
+# Den gesamten Block als manuelle Karte im gewünschten Dashboard hinzufügen.
+type: vertical-stack
+cards:
+  - type: entities
+    title: Tesla-Ladeautomatik
+    show_header_toggle: false
+    entities:
+      - entity: switch.ess_tesla_auto_enabled
+        name: Automatik freigeben
+  - type: button
+    entity: button.ess_tesla_auto_stop
+    name: Automatik stoppen
+    icon: mdi:stop-circle-outline
+    show_state: false
+    tap_action:
+      action: perform-action
+      perform_action: button.press
+      target:
+        entity_id: button.ess_tesla_auto_stop
+    hold_action:
+      action: none
+    double_tap_action:
+      action: none
+  - type: markdown
+    content: >-
+      {% from 'tesla_auto.jinja' import operation_card %}
+      {{ operation_card() }}

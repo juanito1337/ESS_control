@@ -1,0 +1,199 @@
+{%- set sensor = 'sensor.ess_tesla_price_opportunities' -%}
+{%- set enabled = 'input_boolean.ess_tesla_price_reminder_enabled' -%}
+{%- set lead_minutes = 'input_number.ess_tesla_price_reminder_lead_minutes' -%}
+{%- set ha_history = 'input_text.ess_tesla_price_reminder_ha_history' -%}
+{%- set phone_history = 'input_text.ess_tesla_price_reminder_phone_history' -%}
+{%- set history_size = 12 -%}
+{%- set quarter_hour_ms = 15 * 60 * 1000 -%}
+{%- set horizon_limit_ms = 50 * 3600 * 1000 -%}
+
+{%- macro iso_utc(value) -%}
+  {{- value if value is string and value | length == 24
+    and value is match('^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{3}Z$')
+    and as_datetime(value, none) is not none and value >= '1970-01-01T00:00:00.000Z' else '' -}}
+{%- endmacro -%}
+
+{%- macro utc_milliseconds(iso) -%}
+  {{- (as_timestamp(iso[:19] ~ '.000Z') | int) * 1000 + (iso[20:23] | int) -}}
+{%- endmacro -%}
+
+{%- macro observed_at(payload) -%}
+  {%- if payload is mapping and payload.get('schema_version') is integer and payload.schema_version == 1 -%}
+    {{- iso_utc(payload.get('observed_at')) -}}
+  {%- endif -%}
+{%- endmacro -%}
+
+{%- macro status_attributes(payload) -%}
+  {%- set at = observed_at(payload) -%}
+  {%- if not at -%}
+    {{- {} | to_json -}}
+  {%- else -%}
+    {%- set age = payload.get('telemetry_age_s') -%}
+    {%- set connected = payload.get('ev_connected') -%}
+    {%- set prices = payload.get('ev_price_opportunities') -%}
+    {%- set model = namespace(state='UNAVAILABLE', fetched=none, expires=none, coverage=none, cap=none, windows=[]) -%}
+    {%- if prices is mapping and prices.get('schema_version') is integer
+        and prices.schema_version == 1 and prices.get('observed_at') == at -%}
+      {%- set source_state = prices.get('state') -%}
+      {%- set cap = prices.get('price_limit_eur_per_kwh') -%}
+      {%- if cap is number and cap is not boolean and -1 <= cap <= 2 -%}
+        {%- set model.cap = cap -%}
+      {%- endif -%}
+      {%- set fetched = iso_utc(prices.get('fetched_at')) -%}
+      {%- set expires = iso_utc(prices.get('valid_until')) -%}
+      {%- set coverage = iso_utc(prices.get('coverage_end')) -%}
+      {%- set at_ms = utc_milliseconds(at) | int -%}
+      {%- set coverage_ms = utc_milliseconds(coverage) | int if coverage else none -%}
+      {%- set rows = prices.get('windows') -%}
+      {%- if source_state in ['READY', 'NO_CHEAP_WINDOW'] and model.cap is not none
+          and fetched and fetched <= at and expires and expires <= coverage and at < coverage
+          and coverage_ms - at_ms <= horizon_limit_ms
+          and rows is sequence and rows is not string and rows is not mapping and rows | length <= 200
+          and (source_state == 'READY') == (rows | length > 0) -%}
+        {%- set check = namespace(ok=true, windows=[], previous_end='') -%}
+        {%- for row in rows if check.ok -%}
+          {%- if row is not mapping -%}
+            {%- set check.ok = false -%}
+          {%- else -%}
+            {%- set start = iso_utc(row.get('start')) -%}
+            {%- set end = iso_utc(row.get('end')) -%}
+            {%- set start_ms = utc_milliseconds(start) | int if start else none -%}
+            {%- set end_ms = utc_milliseconds(end) | int if end else none -%}
+            {%- set low = row.get('min_price_eur_per_kwh') -%}
+            {%- set high = row.get('max_price_eur_per_kwh') -%}
+            {# Both supported tariff cadences share a 15-minute grid relative to coverage.
+               An ongoing window can keep its start from the previous tariff horizon. #}
+            {%- if start and end and check.previous_end < start < end <= coverage and at < end
+                and (coverage_ms - start_ms) % quarter_hour_ms == 0
+                and (coverage_ms - end_ms) % quarter_hour_ms == 0
+                and at_ms - start_ms <= horizon_limit_ms
+                and low is number and low is not boolean and is_number(low)
+                and high is number and high is not boolean and low <= high <= model.cap -%}
+              {%- set id = 'ts-' ~ start_ms -%}
+              {%- if row.get('id') == id -%}
+                {%- set check.windows = check.windows + [{
+                  'id': id, 'start': start, 'end': end,
+                  'min_price_eur_per_kwh': low, 'max_price_eur_per_kwh': high,
+                }] -%}
+                {%- set check.previous_end = end -%}
+              {%- else -%}
+                {%- set check.ok = false -%}
+              {%- endif -%}
+            {%- else -%}
+              {%- set check.ok = false -%}
+            {%- endif -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {%- if check.ok -%}
+          {%- set model.state = source_state -%}
+          {%- set model.fetched = fetched -%}
+          {%- set model.expires = expires -%}
+          {%- set model.coverage = coverage -%}
+          {%- set model.windows = check.windows -%}
+        {%- endif -%}
+      {%- endif -%}
+    {%- endif -%}
+    {{- {
+      'observed_at': at,
+      'telemetry_availability': 'online' if payload.get('telemetry_availability') == 'online' else 'offline',
+      'telemetry_age_s': age if age is number and age is not boolean and 0 <= age <= 30 else none,
+      'ev_connected': connected if connected is boolean else none,
+      'source_state': model.state,
+      'fetched_at': model.fetched,
+      'valid_until': model.expires,
+      'coverage_end': model.coverage,
+      'price_limit_eur_per_kwh': model.cap,
+      'windows': model.windows,
+    } | to_json -}}
+  {%- endif -%}
+{%- endmacro -%}
+
+{%- macro live_prices() -%}
+  {%- set clock = as_timestamp(now()) -%}
+  {%- set at = iso_utc(states(sensor)) -%}
+  {%- set expires = state_attr(sensor, 'valid_until') -%}
+  {# MQTT state and attributes are delivered separately. Only read matching parts. #}
+  {%- if at and at == state_attr(sensor, 'observed_at') and 0 <= clock - as_timestamp(at) <= 30
+      and state_attr(sensor, 'source_state') in ['READY', 'NO_CHEAP_WINDOW']
+      and expires and clock < as_timestamp(expires) -%}
+    {{- {
+      'clock': clock, 'observed': as_timestamp(at), 'windows': state_attr(sensor, 'windows'),
+      'coverage': as_timestamp(state_attr(sensor, 'coverage_end')),
+      'cap': state_attr(sensor, 'price_limit_eur_per_kwh'),
+    } | to_json -}}
+  {%- else -%}
+    {{- {} | to_json -}}
+  {%- endif -%}
+{%- endmacro -%}
+
+{%- macro due_windows() -%}
+  {%- set prices = live_prices() | from_json -%}
+  {%- set lead = states(lead_minutes) | float(none) -%}
+  {%- set age = state_attr(sensor, 'telemetry_age_s') -%}
+  {%- set due = namespace(windows=[]) -%}
+  {%- if prices and states(enabled) == 'on' and lead is not none and 5 <= lead <= 180
+      and state_attr(sensor, 'telemetry_availability') == 'online'
+      and state_attr(sensor, 'ev_connected') is sameas false and age is not none
+      and age + prices.clock - prices.observed <= 30 -%}
+    {%- for window in prices.windows -%}
+      {%- if 0 < as_timestamp(window.start) - prices.clock <= lead * 60 -%}
+        {%- set due.windows = due.windows + [window] -%}
+      {%- endif -%}
+    {%- endfor -%}
+  {%- endif -%}
+  {{- due.windows | to_json -}}
+{%- endmacro -%}
+
+{%- macro next_history(raw, id) -%}
+  {# The first number is the highest evicted start. Keep the 12 most recent exact
+     starts, which fits 180 minutes at the supported 15-minute cadence. The
+     prefix keeps HA's template result parser from converting the text to a tuple. #}
+  {%- if raw == '' or (raw | length <= 255 and raw is match('^v1:(-1|[0-9]{1,15})(,[0-9]{1,15}){1,12}$')) -%}
+    {%- set history = [-1] if raw == '' else raw[3:].split(',') | map('int') | list -%}
+    {%- set start_ms = id[3:] | int -%}
+    {%- if start_ms > history[0] and start_ms not in history -%}
+      {%- set starts = (history[1:] + [start_ms]) | sort -%}
+      {%- set floor = starts[0] if starts | length > history_size else history[0] -%}
+      {{- 'v1:' ~ (([floor] + starts[-history_size:]) | join(',')) -}}
+    {%- endif -%}
+  {%- endif -%}
+{%- endmacro -%}
+
+{%- macro candidate() -%}
+  {%- set ha_before = states(ha_history) -%}
+  {%- set phone_before = states(phone_history) -%}
+  {%- set result = namespace(value={}) -%}
+  {%- for window in due_windows() | from_json if not result.value -%}
+    {%- set ha = next_history(ha_before, window.id) -%}
+    {%- set phone = next_history(phone_before, window.id) -%}
+    {%- if ha or phone -%}
+      {%- set result.value = {
+        'window': window, 'ha_history': ha, 'phone_history': phone,
+        'ha_before': ha_before, 'phone_before': phone_before,
+      } -%}
+    {%- endif -%}
+  {%- endfor -%}
+  {{- result.value | to_json -}}
+{%- endmacro -%}
+
+{%- macro still_due(window) -%}
+  {{- 'yes' if window in (due_windows() | from_json) else 'no' -}}
+{%- endmacro -%}
+
+{%- macro local_time(iso) -%}
+  {{- as_local(as_datetime(iso)).strftime('%d.%m. %H:%M %Z') -}}
+{%- endmacro -%}
+
+{%- macro price(value) -%}
+  {{- ('%.6g' | format(value)) | replace('.', ',') -}}
+{%- endmacro -%}
+
+{%- macro price_range(window) -%}
+  {{- price(window.min_price_eur_per_kwh) -}}
+  {%- if window.min_price_eur_per_kwh != window.max_price_eur_per_kwh %} bis {{ price(window.max_price_eur_per_kwh) }}{% endif %} €/kWh
+{%- endmacro -%}
+
+{%- macro reminder_message(window) -%}
+  Ab {{ local_time(window.start) }} beginnt ein günstiges Tesla-Preisfenster bis {{ local_time(window.end) -}}
+  {{- ' (' }}{{ price_range(window) }}). Wenn du laden möchtest, steck deinen Tesla an.
+{%- endmacro -%}

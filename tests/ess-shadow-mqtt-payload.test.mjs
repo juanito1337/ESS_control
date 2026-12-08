@@ -52,6 +52,34 @@ const houseInput = {
   maxTelemetryAgeSeconds: 30,
 };
 
+test('Tesla price windows use the confirmed status limit while unplugged or unobserved', () => {
+  const statusInput = { ...input, maxPriceAgeSeconds: 90, evMaxPriceEurPerKwh: -0.03,
+    plan: { status: 'PLAN_INVALID', reason: 'SESSION_LEDGER_INVALID' },
+    tariff: { ...priceSchedule(15, [0.4, 0.35, -0.03, -0.12, 0.5]),
+      currentPrice: 0.35, ok: false, code: 'PRICE_HORIZON_INCOMPLETE' } };
+  const disconnected = { ...telemetry, evcs: {
+    ...telemetry.evcs, connected: false, state: 'DISCONNECTED',
+  } };
+  for (const [snapshot, connected] of [[disconnected, false], [null, null]]) {
+    const status = buildStatusPayload({ ...statusInput, telemetry: snapshot });
+    assert.equal(status.ev_connected, connected);
+    assert.equal(status.plan_status, 'PLAN_INVALID');
+    assert.equal(status.availability, 'offline');
+    assert.equal(status.ev_fallback_preview, undefined);
+    assert.deepEqual(status.ev_price_opportunities, {
+      schema_version: 1, state: 'READY', observed_at: '2026-11-01T12:00:00.000Z',
+      fetched_at: '2026-11-01T11:59:57.500Z', valid_until: '2026-11-01T12:01:27.500Z',
+      coverage_end: '2026-11-01T13:00:00.000Z', price_limit_eur_per_kwh: -0.03,
+      windows: [{
+        id: 'ts-1793535300000', start: '2026-11-01T12:15:00.000Z', end: '2026-11-01T12:45:00.000Z',
+        min_price_eur_per_kwh: -0.12, max_price_eur_per_kwh: -0.03,
+      }],
+    });
+  }
+  assert.equal(buildStatusPayload({ ...statusInput, evMaxPriceEurPerKwh: -0.13 })
+    .ev_price_opportunities.state, 'NO_CHEAP_WINDOW');
+});
+
 test('house proposal uses independently fresh SoC and first contiguous published cheap window', () => {
   const status = buildStatusPayload({ ...input, telemetry: null, maxPriceAgeSeconds: 90,
     evMaxPriceEurPerKwh: 0.21, houseBattery: houseInput,
@@ -245,7 +273,7 @@ test('status and plan recursively exclude secrets and service identifiers', () =
     'ev_connected', 'ev_state', 'ev_mode', 'ev_power_kw', 'ev_current_a', 'ev_session_energy_kwh',
     'battery_soc', 'min_soc', 'current_price_eur_per_kwh', 'next_start', 'next_end',
     'target_kwh', 'missing_kwh', 'telemetry_age_s', 'price_age_s', 'price_horizon',
-    'ev_max_price_eur_per_kwh', 'house_battery_preview',
+    'ev_max_price_eur_per_kwh', 'ev_price_opportunities', 'house_battery_preview',
   ].sort());
 });
 
@@ -275,6 +303,10 @@ test('status projects typed telemetry with ISO times and independently derived a
     current_price_eur_per_kwh: 0.123457, next_start: '2026-11-01T12:00:00.000Z',
     next_end: '2026-11-01T12:15:00.000Z', target_kwh: 10, missing_kwh: 0,
     telemetry_age_s: 1.25, price_age_s: 2.5, price_horizon: null, ev_max_price_eur_per_kwh: null,
+    ev_price_opportunities: {
+      schema_version: 1, state: 'UNAVAILABLE', observed_at: '2026-11-01T12:00:00.000Z',
+      fetched_at: null, valid_until: null, coverage_end: null, price_limit_eur_per_kwh: null, windows: [],
+    },
     house_battery_preview: { state: 'CONFIG_REQUIRED', battery_soc: null, baseline_min_soc: null,
       target_min_soc: null, max_price_eur_per_kwh: null, start: null, end: null, valid_until: null },
   });

@@ -95,6 +95,8 @@ topic read ess_control/cerbo/settings/ev_fallback_hours/set
 topic read ess_control/cerbo/settings/ev_fallback_target_soc/set
 topic read ess_control/cerbo/settings/ev_fallback_usable_capacity_kwh/set
 topic read ess_control/cerbo/telemetry/tesla_soc
+topic read ess_control/cerbo/preview/tesla/replan
+topic read ess_control/cerbo/preview/tesla/soc/response
 topic write ess_control/cerbo/settings/state
 topic write ess_control/cerbo/status
 topic write ess_control/cerbo/plan
@@ -120,6 +122,8 @@ topic write ess_control/cerbo/settings/ev_fallback_hours/set
 topic write ess_control/cerbo/settings/ev_fallback_target_soc/set
 topic write ess_control/cerbo/settings/ev_fallback_usable_capacity_kwh/set
 topic write ess_control/cerbo/telemetry/tesla_soc
+topic write ess_control/cerbo/preview/tesla/replan
+topic write ess_control/cerbo/preview/tesla/soc/response
 topic read ess_control/cerbo/settings/state
 topic read ess_control/cerbo/status
 topic read ess_control/cerbo/plan

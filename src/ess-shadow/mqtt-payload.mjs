@@ -1,5 +1,8 @@
+import { buildDynamicEssPreview, buildMeasuredPower, readHouseChargeModel } from './dynamic-ess.mjs';
 import { buildHouseBatteryPreview } from './house-battery-plan.mjs';
+import { buildHouseBatteryForecast } from './house-battery-forecast.mjs';
 import { buildTeslaFallbackPreview } from './tesla-fallback.mjs';
+import { buildTeslaPriceOpportunities } from './tesla-price-opportunities.mjs';
 import { sanitizeWallboxTestResult } from './wallbox-test-result.mjs';
 
 const PREFIX = 'ess_control/cerbo';
@@ -80,7 +83,7 @@ function displayPriceHorizon(tariff, nowMs, maxPriceAgeSeconds) {
 /** Pure display projection. Raw input objects and error values never enter payloads. */
 export function buildStatusPayload(input = {}) {
   const { nowMs, plan, telemetry, tariff, maxPriceAgeSeconds, evMaxPriceEurPerKwh, houseBattery, tesla,
-    wallboxTestResult } = input ?? {};
+    wallboxTestResult, dynamicEssSamples, vrmGridForecast, evPriceHistory } = input ?? {};
   const safePlan = object(plan) ? plan : {};
   const telemetryOk = time(nowMs) && validTelemetry(telemetry, nowMs);
   const tariffOk = time(nowMs) && validTariff(tariff, nowMs);
@@ -89,6 +92,19 @@ export function buildStatusPayload(input = {}) {
   const ev = connected ? telemetry.evcs : null;
   const status = member(safePlan.status, PLAN_STATUSES, 'PLAN_INVALID');
   const wallboxResult = sanitizeWallboxTestResult(wallboxTestResult, nowMs);
+  const powerNow = buildMeasuredPower(nowMs, dynamicEssSamples);
+  const dynamicEss = dynamicEssSamples ? buildDynamicEssPreview({
+    nowMs, samples: dynamicEssSamples, batterySoc: houseBattery?.soc,
+  }) : undefined;
+  if (dynamicEss?.state === 'ACTIVE' && time(vrmGridForecast?.fetchedAtMs) &&
+      vrmGridForecast.fetchedAtMs <= nowMs && nowMs < vrmGridForecast.expiresAtMs) {
+    const slots = vrmGridForecast.slots.filter(slot => slot.endMs > nowMs).map(slot => ({
+      start: iso(slot.startMs), end: iso(slot.endMs), import_kw: slot.importKw,
+    }));
+    if (slots.length) dynamicEss.grid_import = {
+      observed_at: iso(vrmGridForecast.fetchedAtMs), valid_until: iso(vrmGridForecast.expiresAtMs), slots,
+    };
+  }
   return {
     schema_version: 1, plan_id: planId(safePlan.planId), observed_at: iso(nowMs),
     availability: telemetryOk && tariffOk && tariff.ok === true && status !== 'PLAN_INVALID' ? 'online' : 'offline',
@@ -111,9 +127,19 @@ export function buildStatusPayload(input = {}) {
     price_age_s: tariffOk ? quantity((nowMs - tariff.fetchedAtMs) / 1000) : null,
     price_horizon: priceHorizon,
     ev_max_price_eur_per_kwh: finite(evMaxPriceEurPerKwh) ? evMaxPriceEurPerKwh : null,
+    ev_price_opportunities: buildTeslaPriceOpportunities({
+      nowMs, tariff, maxPriceAgeSeconds, maxPriceEurPerKwh: evMaxPriceEurPerKwh, previousHistory: evPriceHistory,
+    }),
     ...(wallboxResult ? { wallbox_test_result: wallboxResult } : {}),
+    ...(dynamicEss ? { dynamic_ess: dynamicEss } : {}),
+    ...(powerNow ? { power_now: powerNow } : {}),
     ...(tesla ? { ev_fallback_preview: buildTeslaFallbackPreview({
-      nowMs, telemetry, tariff, config: tesla.config, settings: tesla.settings, plug: tesla.plug, soc: tesla.soc,
+      nowMs, telemetry, tariff, dynamicEss, config: tesla.config, settings: tesla.settings, plug: tesla.plug,
+      soc: tesla.soc, replan: tesla.replan,
+    }) } : {}),
+    ...(dynamicEssSamples ? { house_battery_forecast: buildHouseBatteryForecast({
+      nowMs, houseBattery, priceHorizon, currentPrice: tariffOk ? tariff.currentPrice : null,
+      model: readHouseChargeModel(nowMs, dynamicEssSamples, houseBattery?.config?.previewModel),
     }) } : {}),
     house_battery_preview: buildHouseBatteryPreview({
       nowMs, houseBattery, priceHorizon, currentPrice: tariffOk ? tariff.currentPrice : null,

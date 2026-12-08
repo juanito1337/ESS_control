@@ -1,0 +1,12 @@
+type: button
+entity: script.ess_tesla_preview_neu_planen
+name: Vorschau ab jetzt neu planen
+icon: mdi:calendar-refresh
+show_state: false
+tap_action:
+  action: perform-action
+  perform_action: script.ess_tesla_preview_neu_planen
+hold_action:
+  action: none
+double_tap_action:
+  action: none

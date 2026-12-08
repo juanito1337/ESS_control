@@ -77,19 +77,22 @@ class DashboardTests(unittest.TestCase):
         sensors = {s['default_entity_id'] for s in package['sensor']}
         known = sensors | {entity['default_entity_id'] for domain in ('number', 'switch')
                            for entity in package[domain]}
-        known.update({'input_number.ess_tesla_soc_manuell', 'script.ess_tesla_soc_senden'})
+        known.update({'input_number.ess_tesla_soc_manuell', 'script.ess_tesla_soc_senden',
+                      'script.ess_tesla_preview_neu_planen'})
         seen = set()
         def check(node):
             if isinstance(node, dict):
                 if 'type' in node:
-                    self.assertIn(node['type'], ['sections', 'grid', 'heading', 'markdown', 'history-graph', 'entities'])
+                    self.assertIn(node['type'], ['sections', 'grid', 'heading', 'markdown', 'history-graph', 'entities', 'button'])
                 for key, value in node.items():
-                    self.assertNotIn(key, ['service', 'perform_action', 'automation', 'script', 'features'])
+                    self.assertNotIn(key, ['service', 'automation', 'script', 'features'])
+                    if key == 'perform_action':
+                        self.assertEqual(value, 'script.ess_tesla_preview_neu_planen')
                     if key in ['entity', 'entity_id']:
                         for entity in value if isinstance(value, list) else [value]:
                             self.assertIn(entity, known)
-                    if key.endswith('_action'):
-                        self.assertIn(value['action'], ['none', 'more-info'])
+                    if key in ('tap_action', 'hold_action', 'double_tap_action'):
+                        self.assertIn(value['action'], ['none', 'more-info', 'perform-action'])
                     check(value)
             elif isinstance(node, list):
                 for child in node:
