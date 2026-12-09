@@ -1,0 +1,558 @@
+{
+  "views": [
+    {
+      "type": "sections",
+      "max_columns": 4,
+      "icon": "mdi:alarm-light-outline",
+      "path": "main",
+      "title": "Main",
+      "sections": [
+        {
+          "type": "grid",
+          "cards": [
+            {
+              "type": "heading",
+              "heading": "Bosch Wärmepumpe",
+              "heading_style": "title"
+            },
+            {
+              "type": "entity",
+              "entity": "binary_sensor.boiler_hpcompon",
+              "icon": "mdi:heat-pump",
+              "name": "WP Kompressor"
+            },
+            {
+              "type": "entity",
+              "entity": "sensor.boiler_hpcompspd",
+              "icon": "mdi:heat-wave",
+              "name": "Kompressor-Geschw."
+            },
+            {
+              "type": "entity",
+              "entity": "number.boiler_selflowtemp",
+              "name": "Sollwert Vorlauftemperatur"
+            },
+            {
+              "type": "entity",
+              "entity": "sensor.boiler_curflowtemp",
+              "name": "Aktuelle Vorlauftemperatur"
+            },
+            {
+              "type": "entity",
+              "entity": "sensor.boiler_hpbrinein",
+              "name": "Sole Ein"
+            },
+            {
+              "type": "entity",
+              "entity": "sensor.boiler_hpbrineout",
+              "name": "Sole Aus"
+            },
+            {
+              "type": "history-graph",
+              "entities": [
+                {
+                  "entity": "binary_sensor.boiler_hpcompon"
+                }
+              ],
+              "title": "WP Kompressor Status (48h)",
+              "hours_to_show": 48
+            },
+            {
+              "type": "tile",
+              "entity": "sensor.boiler_outdoortemp"
+            }
+          ]
+        },
+        {
+          "type": "grid",
+          "cards": [
+            {
+              "type": "heading",
+              "heading_style": "title",
+              "heading": "Heizung Allgemein"
+            },
+            {
+              "type": "markdown",
+              "title": "UVR-Daten derzeit nicht vorhanden",
+              "content": "Die UVR-Entitäten `sensor.node_1_*` sind derzeit nicht in Home Assistant registriert. Deshalb bleiben die zugehörigen Karten ohne Werte. [Details](/dashboard-heizung/mqtt-diagnose)"
+            },
+            {
+              "graph": "line",
+              "type": "sensor",
+              "entity": "sensor.node_1_input_6",
+              "detail": 1,
+              "name": "Heizkreis VL"
+            },
+            {
+              "type": "entities",
+              "entities": [
+                {
+                  "entity": "sensor.node_1_input_4",
+                  "name": "Speicher Oben"
+                }
+              ],
+              "title": "Speicher Temps"
+            },
+            {
+              "type": "history-graph",
+              "entities": [
+                {
+                  "entity": "sensor.boiler_current_flow_temperature"
+                }
+              ],
+              "title": "Temperatur Kessel",
+              "hours_to_show": 6
+            },
+            {
+              "type": "history-graph",
+              "entities": [
+                {
+                  "entity": "binary_sensor.boiler_heating_active"
+                }
+              ],
+              "title": "ON/OFF (6 Hours)",
+              "hours_to_show": 6
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Wärmepumpe",
+      "path": "warmepumpe",
+      "icon": "mdi:water-boiler",
+      "cards": [
+        {
+          "type": "entity",
+          "entity": "select.thermostat_hc1_mode",
+          "name": "Thermostat HK1 Modus"
+        },
+        {
+          "type": "entity",
+          "entity": "binary_sensor.boiler_hpcompon",
+          "icon": "mdi:heat-pump",
+          "name": "WP Kompressor"
+        },
+        {
+          "type": "history-graph",
+          "entities": [
+            {
+              "entity": "binary_sensor.boiler_hpcompon"
+            }
+          ],
+          "title": "WP Kompressor Status (48h)",
+          "hours_to_show": 48
+        },
+        {
+          "type": "entity",
+          "entity": "sensor.boiler_hpcompspd",
+          "icon": "mdi:heat-wave",
+          "name": "Kompressor-Geschw."
+        },
+        {
+          "type": "entity",
+          "entity": "number.boiler_selflowtemp",
+          "name": "Sollwert Vorlauftemperatur"
+        },
+        {
+          "type": "entity",
+          "entity": "sensor.boiler_curflowtemp",
+          "name": "Aktuelle Vorlauftemperatur"
+        },
+        {
+          "type": "entity",
+          "entity": "sensor.boiler_rettemp",
+          "name": "Rücklauftemperatur"
+        },
+        {
+          "type": "entity",
+          "entity": "sensor.boiler_hptc1",
+          "name": "Kältemittel Vorlauf (TC1)"
+        },
+        {
+          "type": "entity",
+          "entity": "sensor.boiler_hptc0",
+          "name": "Kältemittel Rücklauf (TC0)"
+        },
+        {
+          "type": "entity",
+          "entity": "sensor.boiler_totalcompstarts",
+          "name": "Kompressor Starts gesamt",
+          "state_color": false
+        },
+        {
+          "type": "gauge",
+          "entity": "number.boiler_primepumpmod",
+          "name": "Modulation Hauptpumpe"
+        },
+        {
+          "type": "entities",
+          "entities": [
+            {
+              "entity": "sensor.boiler_lastcode"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "icon": "mdi:gas-burner",
+      "title": "Kessel_UVR16X2",
+      "path": "elco-kessel",
+      "cards": [
+        {
+          "type": "markdown",
+          "title": "UVR-Daten derzeit nicht vorhanden",
+          "content": "Die UVR-Entitäten `sensor.node_1_*` sind derzeit nicht in Home Assistant registriert. Deshalb bleiben die zugehörigen Karten ohne Werte. [Details](/dashboard-heizung/mqtt-diagnose)"
+        },
+        {
+          "type": "grid",
+          "cards": [
+            {
+              "type": "tile",
+              "entity": "binary_sensor.boiler_heating_active"
+            },
+            {
+              "type": "history-graph",
+              "entities": [
+                {
+                  "entity": "binary_sensor.boiler_heating_active"
+                }
+              ],
+              "title": "ON/OFF (1 Hours)",
+              "hours_to_show": 1
+            },
+            {
+              "type": "history-graph",
+              "entities": [
+                {
+                  "entity": "binary_sensor.boiler_heating_active"
+                }
+              ],
+              "title": "ON/OFF (6 Hours)",
+              "hours_to_show": 6
+            }
+          ]
+        },
+        {
+          "type": "entities",
+          "entities": [
+            {
+              "entity": "sensor.node_1_input_4",
+              "name": "Speicher Oben"
+            },
+            {
+              "entity": "sensor.node_1_input_1",
+              "name": "Speicher Mitte 3"
+            },
+            {
+              "entity": "sensor.node_1_input_2",
+              "name": "Speicher Mitte 2"
+            },
+            {
+              "entity": "sensor.node_1_input_3",
+              "name": "Speicher Mitte 1"
+            },
+            {
+              "entity": "sensor.node_1_input_5",
+              "name": "Speicher Unten"
+            }
+          ],
+          "title": "Speicher Temps"
+        },
+        {
+          "type": "gauge",
+          "entity": "sensor.node_1_output_16",
+          "name": "Mischer Speicher",
+          "max": 10,
+          "min": 0
+        },
+        {
+          "type": "gauge",
+          "entity": "sensor.node_1_output_13",
+          "name": "Umwälzpumpe Heizkreis",
+          "max": 100,
+          "min": 0
+        },
+        {
+          "type": "gauge",
+          "entity": "sensor.node_1_output_15",
+          "name": "Mischer Heizkreis",
+          "min": 0,
+          "max": 10
+        },
+        {
+          "type": "gauge",
+          "entity": "sensor.node_1_output_14",
+          "name": "Umwälzpumpe Speicher",
+          "max": 100,
+          "min": 0
+        },
+        {
+          "graph": "line",
+          "type": "sensor",
+          "entity": "sensor.node_1_input_6",
+          "detail": 1,
+          "name": "Heizkreis VL"
+        },
+        {
+          "chart_type": "line",
+          "period": "5minute",
+          "type": "statistics-graph",
+          "entities": [
+            "sensor.node_1_output_16"
+          ],
+          "stat_types": [
+            "mean"
+          ],
+          "days_to_show": 1,
+          "hide_legend": true,
+          "logarithmic_scale": false,
+          "title": "Puffer Mischer"
+        },
+        {
+          "chart_type": "bar",
+          "period": "5minute",
+          "type": "statistics-graph",
+          "entities": [
+            "sensor.node_1_output_14"
+          ],
+          "stat_types": [
+            "mean"
+          ],
+          "days_to_show": 1,
+          "hide_legend": true,
+          "logarithmic_scale": false,
+          "title": "Puffer Umwälzpumpe"
+        }
+      ],
+      "badges": [],
+      "type": "masonry"
+    },
+    {
+      "type": "sections",
+      "max_columns": 4,
+      "path": "kessel-esp",
+      "sections": [
+        {
+          "type": "grid",
+          "cards": [
+            {
+              "type": "heading",
+              "heading": "New section"
+            },
+            {
+              "type": "tile",
+              "entity": "binary_sensor.boiler_heating_active"
+            },
+            {
+              "type": "history-graph",
+              "entities": [
+                {
+                  "entity": "binary_sensor.boiler_heating_active"
+                }
+              ],
+              "title": "ON/OFF (1 Hours)",
+              "hours_to_show": 1
+            },
+            {
+              "type": "history-graph",
+              "entities": [
+                {
+                  "entity": "binary_sensor.boiler_heating_active"
+                }
+              ],
+              "title": "ON/OFF (6 Hours)",
+              "hours_to_show": 6
+            }
+          ]
+        }
+      ],
+      "icon": "mdi:water-boiler",
+      "cards": []
+    },
+    {
+      "title": "Geräte & Diagnose",
+      "path": "mqtt-diagnose",
+      "icon": "mdi:heart-pulse",
+      "cards": [
+        {
+          "type": "markdown",
+          "title": "Heizung – Datenempfang",
+          "content": "Wärmepumpe und Ölkessel senden MQTT-Daten. Nicht unterstützte oder nicht gelieferte Werte bleiben sichtbar als unbekannt bzw. nicht verfügbar.\n\n[Alle MQTT-Geräte und Werte](/dashboard-mqtt-geraete/uebersicht)"
+        },
+        {
+          "type": "entities",
+          "title": "Wärmepumpe",
+          "show_header_toggle": false,
+          "entities": [
+            {
+              "entity": "binary_sensor.system_status",
+              "tap_action": {
+                "action": "more-info"
+              }
+            },
+            {
+              "entity": "sensor.system_bus_status",
+              "tap_action": {
+                "action": "more-info"
+              }
+            },
+            {
+              "entity": "sensor.system_uptime",
+              "tap_action": {
+                "action": "more-info"
+              }
+            },
+            {
+              "entity": "binary_sensor.boiler_hpcompon",
+              "tap_action": {
+                "action": "more-info"
+              }
+            },
+            {
+              "entity": "sensor.boiler_outdoortemp",
+              "tap_action": {
+                "action": "more-info"
+              }
+            },
+            {
+              "entity": "sensor.boiler_curflowtemp",
+              "tap_action": {
+                "action": "more-info"
+              }
+            },
+            {
+              "entity": "sensor.boiler_rettemp",
+              "tap_action": {
+                "action": "more-info"
+              }
+            },
+            {
+              "entity": "sensor.boiler_hppower",
+              "tap_action": {
+                "action": "more-info"
+              }
+            },
+            {
+              "entity": "sensor.boiler_nrgconstotal",
+              "tap_action": {
+                "action": "more-info"
+              }
+            },
+            {
+              "entity": "sensor.boiler_nrgsupptotal",
+              "tap_action": {
+                "action": "more-info"
+              }
+            },
+            {
+              "entity": "sensor.boiler_lastcode",
+              "tap_action": {
+                "action": "more-info"
+              }
+            }
+          ]
+        },
+        {
+          "type": "entities",
+          "title": "Ölkessel",
+          "show_header_toggle": false,
+          "entities": [
+            {
+              "entity": "binary_sensor.boiler_heating_active",
+              "tap_action": {
+                "action": "more-info"
+              }
+            },
+            {
+              "entity": "sensor.boiler_current_flow_temperature",
+              "tap_action": {
+                "action": "more-info"
+              }
+            },
+            {
+              "entity": "sensor.boiler_return_temperature",
+              "tap_action": {
+                "action": "more-info"
+              }
+            },
+            {
+              "entity": "sensor.boiler_exhaust_temperature",
+              "tap_action": {
+                "action": "more-info"
+              }
+            },
+            {
+              "entity": "sensor.boiler_burner_starts",
+              "tap_action": {
+                "action": "more-info"
+              }
+            },
+            {
+              "entity": "sensor.boiler_total_energy",
+              "tap_action": {
+                "action": "more-info"
+              }
+            },
+            {
+              "entity": "sensor.boiler_last_error_code",
+              "tap_action": {
+                "action": "more-info"
+              }
+            },
+            {
+              "entity": "sensor.boiler_maintenance_message",
+              "tap_action": {
+                "action": "more-info"
+              }
+            }
+          ]
+        },
+        {
+          "type": "entities",
+          "title": "Thermostate",
+          "show_header_toggle": false,
+          "entities": [
+            {
+              "entity": "sensor.thermostat_hc1_targetflowtemp",
+              "tap_action": {
+                "action": "more-info"
+              }
+            },
+            {
+              "entity": "sensor.thermostat_hc1_modetype",
+              "tap_action": {
+                "action": "more-info"
+              }
+            },
+            {
+              "entity": "sensor.thermostat_hc1_hpoperatingstate",
+              "tap_action": {
+                "action": "more-info"
+              }
+            },
+            {
+              "entity": "sensor.thermostat_dampedoutdoortemp",
+              "tap_action": {
+                "action": "more-info"
+              }
+            },
+            {
+              "entity": "sensor.thermostat_damped_outdoor_temperature",
+              "tap_action": {
+                "action": "more-info"
+              }
+            }
+          ]
+        },
+        {
+          "type": "markdown",
+          "title": "UVR16X2 – Datenquelle fehlt",
+          "content": "Die vorhandenen Karten verweisen auf sechs Eingänge und vier Ausgänge (`sensor.node_1_*`), die derzeit nicht registriert sind. Für diese Werte muss zuerst die Datenquelle wieder angebunden werden; Werte anderer Geräte werden nicht als Ersatz verwendet."
+        }
+      ]
+    }
+  ],
+  "title": "Heizung"
+}

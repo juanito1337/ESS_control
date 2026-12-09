@@ -1,0 +1,368 @@
+{
+  "title": "Geräte & Verfügbarkeit",
+  "views": [
+    {
+      "title": "Übersicht",
+      "path": "uebersicht",
+      "icon": "mdi:lan-connect",
+      "cards": [
+        {
+          "type": "markdown",
+          "title": "Geräte & Verfügbarkeit",
+          "content": "MQTT-Geräte und ihre in Home Assistant aktivierten Entitäten. **Ein vorhandener Zustand beweist keine aktuelle MQTT-Nachricht.** Unveränderte Werte können lange gleich bleiben. „Unbekannt“ ist bei noch nie betätigten Buttons normal.\n\n[Heizung](/dashboard-heizung/main) · [Außenlicht](/dashboard-ausenlicht/0) · [ESS](/ess-shadow/ess-shadow)"
+        },
+        {
+          "type": "markdown",
+          "title": "ems-esp",
+          "content": "{% set ns = namespace(ok=0, missing=0, unknown=0) %}{% for id in [\"binary_sensor.system_status\", \"sensor.system_bus_status\", \"sensor.system_uptime\", \"sensor.system_uptime_sec\", \"binary_sensor.system_ntp_status\", \"sensor.system_freemem\", \"sensor.system_max_alloc\", \"sensor.system_mqttfails\", \"sensor.system_rxreceived\", \"sensor.system_rxfails\", \"sensor.system_txreads\", \"sensor.system_txwrites\", \"sensor.system_txfails\", \"binary_sensor.shower_active\", \"sensor.ems_esp_shower_duration\", \"sensor.ems_esp_shower_timestamp\", \"switch.scheduler_wp_an\", \"switch.scheduler_wp_aus\", \"switch.scheduler_wp_aus_mittag\", \"switch.scheduler_wp_an_nachts\", \"switch.scheduler_wp_aus_nachts\", \"switch.scheduler_wp_an_mittag\", \"switch.scheduler_wp_aus_weekend\"] %}{% if states(id) == \"unavailable\" %}{% set ns.missing = ns.missing + 1 %}{% elif states(id) == \"unknown\" %}{% set ns.unknown = ns.unknown + 1 %}{% else %}{% set ns.ok = ns.ok + 1 %}{% endif %}{% endfor %}\n**{{ ns.ok }} mit Zustand** · {{ ns.missing }} nicht verfügbar · {{ ns.unknown }} unbekannt\n\n[Alle Werte ansehen](/dashboard-mqtt-geraete/geraet-cb96c664)"
+        },
+        {
+          "type": "markdown",
+          "title": "ems-esp Boiler",
+          "content": "{% set ns = namespace(ok=0, missing=0, unknown=0) %}{% for id in [\"switch.boiler_heatingoff\", \"binary_sensor.boiler_heatingactive\", \"binary_sensor.boiler_tapwateractive\", \"number.boiler_selflowtemp\", \"sensor.boiler_heatingpumpmod\", \"sensor.boiler_outdoortemp\", \"sensor.boiler_curflowtemp\", \"sensor.boiler_rettemp\", \"sensor.boiler_syspress\", \"sensor.boiler_headertemp\", \"switch.boiler_heatingactivated\", \"number.boiler_heatingtemp\", \"binary_sensor.boiler_heatingpump\", \"number.boiler_selburnpow\", \"sensor.boiler_curburnpow\", \"sensor.boiler_burnstarts\", \"sensor.boiler_burnworkmin\", \"sensor.boiler_burn2workmin\", \"sensor.boiler_heatworkmin\", \"sensor.boiler_heatstarts\", \"sensor.boiler_ubauptime\", \"sensor.boiler_lastcode\", \"sensor.boiler_servicecodenumber\", \"switch.boiler_emergencyops\", \"number.boiler_emergencytemp\", \"sensor.boiler_uptimetotal\", \"sensor.boiler_uptimecontrol\", \"sensor.boiler_uptimecompheating\", \"sensor.boiler_uptimecompcooling\", \"sensor.boiler_uptimecompww\", \"sensor.boiler_uptimecomppool\", \"sensor.boiler_totalcompstarts\", \"sensor.boiler_heatingstarts\", \"sensor.boiler_coolingstarts\", \"sensor.boiler_wwstarts2\", \"sensor.boiler_poolstarts\", \"sensor.boiler_nrgconstotal\", \"sensor.boiler_nrgconscomptotal\", \"sensor.boiler_nrgconscompheating\", \"sensor.boiler_nrgconscompww\", \"sensor.boiler_nrgconscompcooling\", \"sensor.boiler_nrgconscomppool\", \"sensor.boiler_auxelecheatnrgconstotal\", \"sensor.boiler_auxelecheatnrgconsheating\", \"sensor.boiler_auxelecheatnrgconsww\", \"sensor.boiler_auxelecheatnrgconspool\", \"sensor.boiler_nrgsupptotal\", \"sensor.boiler_nrgsuppheating\", \"sensor.boiler_nrgsuppww\", \"sensor.boiler_nrgsuppcooling\", \"sensor.boiler_nrgsupppool\", \"sensor.boiler_hppower\", \"binary_sensor.boiler_hpcompon\", \"sensor.boiler_hpactivity\", \"sensor.boiler_hpbrinepumpspd\", \"binary_sensor.boiler_hpswitchvalve\", \"sensor.boiler_hpcompspd\", \"sensor.boiler_hpcircspd\", \"sensor.boiler_hpbrinein\", \"sensor.boiler_hpbrineout\", \"sensor.boiler_hptc0\", \"sensor.boiler_hptc1\", \"sensor.boiler_hptc3\", \"sensor.boiler_hptr1\", \"sensor.boiler_hptr3\", \"sensor.boiler_hptr5\", \"sensor.boiler_hptr6\", \"sensor.boiler_hptl2\", \"sensor.boiler_hppl1\", \"sensor.boiler_hpph1\", \"number.boiler_poolsettemp\", \"sensor.boiler_hp4way\", \"text.boiler_hpin1opt\", \"text.boiler_hpin2opt\", \"text.boiler_hpin3opt\", \"text.boiler_hpin4opt\", \"select.boiler_maxheatcomp\", \"select.boiler_maxheatheat\", \"select.boiler_maxheatdhw\", \"switch.boiler_mandefrost\", \"switch.boiler_pvcooling\", \"switch.boiler_auxheateronly\", \"switch.boiler_auxheateroff\", \"binary_sensor.boiler_auxheaterstatus\", \"number.boiler_auxheaterdelay\", \"number.boiler_auxmaxlimit\", \"number.boiler_auxlimitstart\", \"select.boiler_auxheatrmode\", \"number.boiler_hphystheat\", \"number.boiler_hphystcool\", \"number.boiler_hphystpool\", \"select.boiler_silentmode\", \"number.boiler_silentfrom\", \"number.boiler_silentto\", \"number.boiler_mintempsilent\", \"number.boiler_tempparmode\", \"sensor.boiler_auxheatmix\", \"number.boiler_tempdiffheat\", \"number.boiler_tempdiffcool\", \"switch.boiler_vpcooling\", \"switch.boiler_heatcable\", \"switch.boiler_vc0valve\", \"switch.boiler_primepump\", \"number.boiler_primepumpmod\", \"switch.boiler_hp3way\", \"switch.boiler_elheatstep1\", \"switch.boiler_elheatstep2\", \"switch.boiler_elheatstep3\", \"binary_sensor.boiler_hpea0\", \"switch.boiler_wwalternatingop\", \"number.boiler_wwaltopprioheat\", \"number.boiler_wwaltopprioww\", \"number.boiler_wwcomfoff\", \"number.boiler_wwecooff\", \"number.boiler_wwecoplusoff\", \"switch.boiler_hpcircpumpww\", \"sensor.boiler_wwsettemp\", \"number.boiler_wwseltemp\", \"number.boiler_wwseltemplow\", \"number.boiler_wwseltempsingle\", \"select.boiler_wwcomfort1\", \"number.boiler_wwflowtempoffset\", \"switch.boiler_wwcircpump\", \"number.boiler_wwhyston\", \"number.boiler_wwhystoff\", \"number.boiler_wwdisinfectiontemp\", \"select.boiler_wwcircmode\", \"switch.boiler_wwcirc\", \"sensor.boiler_wwcurflow\", \"switch.boiler_wwactivated\", \"switch.boiler_wwonetime\", \"switch.boiler_wwdisinfecting\", \"binary_sensor.boiler_wwcharging\", \"binary_sensor.boiler_wwrecharging\", \"binary_sensor.boiler_wwtempok\", \"binary_sensor.boiler_ww3wayvalve\", \"sensor.boiler_wwstarts\", \"sensor.boiler_wwworkm\", \"number.boiler_wwtempecoplus\", \"switch.boiler_wwchargeoptimization\", \"number.boiler_wwmaxtemp\", \"sensor.boiler_servicecode\"] %}{% if states(id) == \"unavailable\" %}{% set ns.missing = ns.missing + 1 %}{% elif states(id) == \"unknown\" %}{% set ns.unknown = ns.unknown + 1 %}{% else %}{% set ns.ok = ns.ok + 1 %}{% endif %}{% endfor %}\n**{{ ns.ok }} mit Zustand** · {{ ns.missing }} nicht verfügbar · {{ ns.unknown }} unbekannt\n\n[Alle Werte ansehen](/dashboard-mqtt-geraete/geraet-125f7074)"
+        },
+        {
+          "type": "markdown",
+          "title": "ems-esp Thermostat",
+          "content": "{% set ns = namespace(ok=0, missing=0, unknown=0) %}{% for id in [\"text.thermostat_datetime\", \"number.thermostat_intoffset\", \"sensor.thermostat_floordry\", \"sensor.thermostat_dampedoutdoortemp\", \"sensor.thermostat_floordrytemp\", \"select.thermostat_building\", \"number.thermostat_minexttemp\", \"switch.thermostat_damping\", \"select.thermostat_wwmode\", \"select.thermostat_wwcircmode\", \"number.thermostat_wwchargeduration\", \"switch.thermostat_wwcharge\", \"switch.thermostat_wwdisinfecting\", \"select.thermostat_wwdisinfectday\", \"number.thermostat_wwdisinfecttime\", \"number.thermostat_energycostratio\", \"switch.thermostat_pvenableww\", \"number.thermostat_pvraiseheat\", \"number.thermostat_pvlowercool\", \"number.thermostat_hc1_seltemp\", \"select.thermostat_hc1_mode\", \"sensor.thermostat_hc1_modetype\", \"number.thermostat_hc1_ecotemp\", \"number.thermostat_hc1_manualtemp\", \"number.thermostat_hc1_comforttemp\", \"number.thermostat_hc1_summertemp\", \"number.thermostat_hc1_designtemp\", \"number.thermostat_hc1_offsettemp\", \"number.thermostat_hc1_minflowtemp\", \"number.thermostat_hc1_maxflowtemp\", \"number.thermostat_hc1_roominfluence\", \"number.thermostat_hc1_roominflfactor\", \"sensor.thermostat_hc1_curroominfl\", \"select.thermostat_hc1_nofrostmode\", \"number.thermostat_hc1_nofrosttemp\", \"sensor.thermostat_hc1_targetflowtemp\", \"select.thermostat_hc1_heatingtype\", \"select.thermostat_hc1_hpoperatingmode\", \"sensor.thermostat_hc1_hpoperatingstate\", \"select.thermostat_hc1_controlmode\", \"select.thermostat_hc1_program\", \"number.thermostat_hc1_tempautotemp\", \"sensor.thermostat_hc1_remoteseltemp\", \"number.thermostat_hc1_fastheatup\", \"switch.thermostat_hc1_switchonoptimization\", \"select.thermostat_hc1_reducemode\", \"number.thermostat_hc1_noreducetemp\", \"number.thermostat_hc1_reducetemp\", \"switch.thermostat_hc1_wwprio\", \"switch.thermostat_hc1_cooling\", \"binary_sensor.thermostat_hc1_coolingon\", \"select.thermostat_hc1_hpmode\", \"number.thermostat_hc1_dewoffset\", \"number.thermostat_hc1_roomtempdiff\", \"number.thermostat_hc1_hpminflowtemp\", \"select.thermostat_hc1_control\", \"climate.thermostat_hc1\", \"sensor.thermostat_hc1_summermode\", \"sensor.thermostat_wwextra1\", \"select.ems_esp_thermostat_hk1_einstellung_sommerbetrieb\"] %}{% if states(id) == \"unavailable\" %}{% set ns.missing = ns.missing + 1 %}{% elif states(id) == \"unknown\" %}{% set ns.unknown = ns.unknown + 1 %}{% else %}{% set ns.ok = ns.ok + 1 %}{% endif %}{% endfor %}\n**{{ ns.ok }} mit Zustand** · {{ ns.missing }} nicht verfügbar · {{ ns.unknown }} unbekannt\n\n[Alle Werte ansehen](/dashboard-mqtt-geraete/geraet-ca530bc2)"
+        },
+        {
+          "type": "markdown",
+          "title": "ems-esp-oel",
+          "content": "{% set ns = namespace(ok=0, missing=0, unknown=0) %}{% for id in [\"sensor.system_ems_bus\", \"sensor.system_uptime_sec_2\", \"sensor.system_free_memory\", \"sensor.system_mqtt_fails\", \"sensor.system_rx_received\", \"sensor.system_rx_fails\", \"sensor.system_tx_reads\", \"sensor.system_tx_writes\", \"sensor.system_tx_fails\", \"sensor.system_version\"] %}{% if states(id) == \"unavailable\" %}{% set ns.missing = ns.missing + 1 %}{% elif states(id) == \"unknown\" %}{% set ns.unknown = ns.unknown + 1 %}{% else %}{% set ns.ok = ns.ok + 1 %}{% endif %}{% endfor %}\n**{{ ns.ok }} mit Zustand** · {{ ns.missing }} nicht verfügbar · {{ ns.unknown }} unbekannt\n\n[Alle Werte ansehen](/dashboard-mqtt-geraete/geraet-55b53c45)"
+        },
+        {
+          "type": "markdown",
+          "title": "ems-esp-oel Boiler",
+          "content": "{% set ns = namespace(ok=0, missing=0, unknown=0) %}{% for id in [\"select.boiler_reset\", \"switch.boiler_force_heating_off\", \"binary_sensor.boiler_heating_active\", \"binary_sensor.boiler_tapwater_active\", \"number.boiler_selected_flow_temperature\", \"sensor.boiler_heating_pump_modulation\", \"sensor.boiler_current_flow_temperature\", \"sensor.boiler_return_temperature\", \"sensor.boiler_exhaust_temperature\", \"binary_sensor.boiler_gas\", \"sensor.boiler_flame_current\", \"binary_sensor.boiler_fan\", \"binary_sensor.boiler_ignition\", \"number.boiler_burner_min_power\", \"number.boiler_burner_max_power\", \"number.boiler_burner_min_period\", \"sensor.boiler_burner_current_power_absolute\", \"sensor.boiler_heating_block\", \"number.boiler_hysteresis_on_temperature\", \"number.boiler_hysteresis_off_temperature\", \"switch.boiler_heatingcurve_on\", \"number.boiler_heatingcurve_base\", \"number.boiler_heatingcurve_end\", \"number.boiler_summer_temperature\", \"switch.boiler_nofrost_mode\", \"number.boiler_nofrost_temperature\", \"switch.boiler_heating_activated\", \"number.boiler_heating_temperature\", \"binary_sensor.boiler_heating_pump\", \"number.boiler_boiler_pump_max_power\", \"number.boiler_boiler_pump_min_power\", \"select.boiler_boiler_pump_characteristic\", \"number.boiler_burner_selected_max_power\", \"sensor.boiler_burner_current_power\", \"sensor.boiler_burner_starts\", \"sensor.boiler_total_burner_operating_time\", \"sensor.boiler_burner_stage_2_operating_time\", \"sensor.boiler_total_heat_operating_time\", \"sensor.boiler_burner_starts_heating\", \"sensor.boiler_total_uba_operating_time\", \"sensor.boiler_last_error_code\", \"sensor.boiler_service_code\", \"sensor.boiler_service_code_number\", \"sensor.boiler_maintenance_message\", \"select.boiler_maintenance_scheduled\", \"number.boiler_time_to_next_maintenance\", \"text.boiler_next_maintenance_date\", \"switch.boiler_emergency_operation\", \"number.boiler_emergency_temperature\", \"sensor.boiler_meter_heating\", \"sensor.boiler_dhw_meter\", \"sensor.boiler_gas_meter_heating\", \"sensor.boiler_dhw_gas_meter\", \"sensor.boiler_energy_heating_2\", \"sensor.boiler_dhw_energy_2\", \"sensor.boiler_dhw_set_temperature\", \"number.boiler_dhw_selected_temperature\", \"number.boiler_dhw_selected_lower_temperature\", \"number.boiler_dhw_single_charge_temperature\", \"select.boiler_dhw_comfort_mode\", \"number.boiler_dhw_flow_temperature_offset\", \"switch.boiler_dhw_charge_optimization\", \"number.boiler_dhw_maximum_temperature\", \"switch.boiler_dhw_circulation_pump_available\", \"number.boiler_dhw_hysteresis_on_temperature\", \"number.boiler_dhw_hysteresis_off_temperature\", \"number.boiler_dhw_disinfection_temperature\", \"select.boiler_dhw_circulation_pump_mode\", \"switch.boiler_dhw_circulation_active\", \"sensor.boiler_dhw_current_tap_water_flow\", \"switch.boiler_dhw_activated\", \"switch.boiler_dhw_one_time_charging\", \"switch.boiler_dhw_disinfecting\", \"binary_sensor.boiler_dhw_charging\", \"binary_sensor.boiler_dhw_recharging\", \"binary_sensor.boiler_dhw_temperature_ok\", \"binary_sensor.boiler_dhw_3_way_valve_active\", \"sensor.boiler_dhw_starts\", \"sensor.boiler_dhw_active_time\", \"number.boiler_nominal_power\", \"sensor.boiler_total_energy\", \"sensor.boiler_energy_heating\", \"sensor.boiler_dhw_energy\"] %}{% if states(id) == \"unavailable\" %}{% set ns.missing = ns.missing + 1 %}{% elif states(id) == \"unknown\" %}{% set ns.unknown = ns.unknown + 1 %}{% else %}{% set ns.ok = ns.ok + 1 %}{% endif %}{% endfor %}\n**{{ ns.ok }} mit Zustand** · {{ ns.missing }} nicht verfügbar · {{ ns.unknown }} unbekannt\n\n[Alle Werte ansehen](/dashboard-mqtt-geraete/geraet-2346c8b6)"
+        },
+        {
+          "type": "markdown",
+          "title": "ems-esp-oel Thermostat",
+          "content": "{% set ns = namespace(ok=0, missing=0, unknown=0) %}{% for id in [\"text.thermostat_date_time\", \"number.thermostat_internal_temperature_offset\", \"sensor.thermostat_floor_drying\", \"sensor.thermostat_damped_outdoor_temperature\", \"sensor.thermostat_floor_drying_temperature\", \"select.thermostat_building_type\", \"number.thermostat_minimal_external_temperature\", \"switch.thermostat_damping_outdoor_temperature\"] %}{% if states(id) == \"unavailable\" %}{% set ns.missing = ns.missing + 1 %}{% elif states(id) == \"unknown\" %}{% set ns.unknown = ns.unknown + 1 %}{% else %}{% set ns.ok = ns.ok + 1 %}{% endif %}{% endfor %}\n**{{ ns.ok }} mit Zustand** · {{ ns.missing }} nicht verfügbar · {{ ns.unknown }} unbekannt\n\n[Alle Werte ansehen](/dashboard-mqtt-geraete/geraet-9d6ab859)"
+        },
+        {
+          "type": "markdown",
+          "title": "Zigbee-haus-links-vorne",
+          "content": "{% set ns = namespace(ok=0, missing=0, unknown=0) %}{% for id in [\"binary_sensor.zigbee2mqtt_bridge_connection_state\", \"button.zigbee2mqtt_bridge_restart\", \"select.zigbee2mqtt_bridge_log_level\", \"sensor.zigbee2mqtt_bridge_version\", \"switch.zigbee2mqtt_bridge_permit_join\"] %}{% if states(id) == \"unavailable\" %}{% set ns.missing = ns.missing + 1 %}{% elif states(id) == \"unknown\" %}{% set ns.unknown = ns.unknown + 1 %}{% else %}{% set ns.ok = ns.ok + 1 %}{% endif %}{% endfor %}\n**{{ ns.ok }} mit Zustand** · {{ ns.missing }} nicht verfügbar · {{ ns.unknown }} unbekannt\n\n[Alle Werte ansehen](/dashboard-mqtt-geraete/geraet-1eb7bed2)"
+        },
+        {
+          "type": "markdown",
+          "title": "Zigbee-haus-rechts-vorne",
+          "content": "{% set ns = namespace(ok=0, missing=0, unknown=0) %}{% for id in [\"binary_sensor.zigbee2mqtt_bridge_connection_state_2\", \"button.zigbee2mqtt_bridge_restart_2\", \"select.zigbee2mqtt_bridge_log_level_2\", \"sensor.zigbee2mqtt_bridge_version_2\", \"switch.zigbee2mqtt_bridge_permit_join_2\"] %}{% if states(id) == \"unavailable\" %}{% set ns.missing = ns.missing + 1 %}{% elif states(id) == \"unknown\" %}{% set ns.unknown = ns.unknown + 1 %}{% else %}{% set ns.ok = ns.ok + 1 %}{% endif %}{% endfor %}\n**{{ ns.ok }} mit Zustand** · {{ ns.missing }} nicht verfügbar · {{ ns.unknown }} unbekannt\n\n[Alle Werte ansehen](/dashboard-mqtt-geraete/geraet-8d65a794)"
+        },
+        {
+          "type": "markdown",
+          "title": "0x00158d0008ff3a2b",
+          "content": "{% set ns = namespace(ok=0, missing=0, unknown=0) %}{% for id in [\"select.0x00158d0008ff3a2b_power_on_behavior\", \"light.0x00158d0008ff3a2b\"] %}{% if states(id) == \"unavailable\" %}{% set ns.missing = ns.missing + 1 %}{% elif states(id) == \"unknown\" %}{% set ns.unknown = ns.unknown + 1 %}{% else %}{% set ns.ok = ns.ok + 1 %}{% endif %}{% endfor %}\n**{{ ns.ok }} mit Zustand** · {{ ns.missing }} nicht verfügbar · {{ ns.unknown }} unbekannt\n\n[Alle Werte ansehen](/dashboard-mqtt-geraete/geraet-4a5e9f0e)"
+        },
+        {
+          "type": "markdown",
+          "title": "0x00158d0008ff3547",
+          "content": "{% set ns = namespace(ok=0, missing=0, unknown=0) %}{% for id in [\"light.0x00158d0008ff3547\", \"select.0x00158d0008ff3547_power_on_behavior\"] %}{% if states(id) == \"unavailable\" %}{% set ns.missing = ns.missing + 1 %}{% elif states(id) == \"unknown\" %}{% set ns.unknown = ns.unknown + 1 %}{% else %}{% set ns.ok = ns.ok + 1 %}{% endif %}{% endfor %}\n**{{ ns.ok }} mit Zustand** · {{ ns.missing }} nicht verfügbar · {{ ns.unknown }} unbekannt\n\n[Alle Werte ansehen](/dashboard-mqtt-geraete/geraet-fb38252e)"
+        },
+        {
+          "type": "markdown",
+          "title": "0xf0d1b8be240c6702",
+          "content": "{% set ns = namespace(ok=0, missing=0, unknown=0) %}{% for id in [] %}{% if states(id) == \"unavailable\" %}{% set ns.missing = ns.missing + 1 %}{% elif states(id) == \"unknown\" %}{% set ns.unknown = ns.unknown + 1 %}{% else %}{% set ns.ok = ns.ok + 1 %}{% endif %}{% endfor %}\n**{{ ns.ok }} mit Zustand** · {{ ns.missing }} nicht verfügbar · {{ ns.unknown }} unbekannt\n\n[Alle Werte ansehen](/dashboard-mqtt-geraete/geraet-0f8e06bb)"
+        },
+        {
+          "type": "markdown",
+          "title": "Cerbo ESS + EV Shadow",
+          "content": "{% set ns = namespace(ok=0, missing=0, unknown=0) %}{% for id in [\"binary_sensor.ev_connected\", \"sensor.plan_status\", \"sensor.ev_power\", \"sensor.ev_session_energy\", \"sensor.battery_soc\", \"sensor.min_soc\", \"sensor.current_price\", \"sensor.next_start\", \"sensor.next_end\", \"sensor.missing_kwh\", \"sensor.future_cycles\"] %}{% if states(id) == \"unavailable\" %}{% set ns.missing = ns.missing + 1 %}{% elif states(id) == \"unknown\" %}{% set ns.unknown = ns.unknown + 1 %}{% else %}{% set ns.ok = ns.ok + 1 %}{% endif %}{% endfor %}\n**{{ ns.ok }} mit Zustand** · {{ ns.missing }} nicht verfügbar · {{ ns.unknown }} unbekannt\n\n[Alle Werte ansehen](/dashboard-mqtt-geraete/geraet-e4b9e718)"
+        },
+        {
+          "type": "markdown",
+          "title": "ESS – zusätzliche Messwerte und Einstellungen",
+          "content": "{% set ns = namespace(ok=0, missing=0, unknown=0) %}{% for id in [\"sensor.ess_shadow_status\", \"sensor.ess_shadow_plan\", \"sensor.ess_shadow_process\", \"sensor.ess_shadow_ev_power\", \"sensor.ess_shadow_session_energy\", \"sensor.ess_shadow_battery_soc\", \"sensor.ess_shadow_min_soc\", \"sensor.ess_shadow_current_price\", \"number.ess_shadow_ev_max_price\", \"number.ess_shadow_house_max_price\", \"number.ess_shadow_ev_fallback_hours\", \"number.ess_shadow_ev_fallback_target_soc\", \"number.ess_shadow_ev_fallback_usable_capacity_kwh\", \"switch.ess_shadow_ev_fallback_enabled\", \"sensor.ess_tesla_auto_status\", \"sensor.ess_tesla_price_opportunities\"] %}{% if states(id) == \"unavailable\" %}{% set ns.missing = ns.missing + 1 %}{% elif states(id) == \"unknown\" %}{% set ns.unknown = ns.unknown + 1 %}{% else %}{% set ns.ok = ns.ok + 1 %}{% endif %}{% endfor %}\n**{{ ns.ok }} mit Zustand** · {{ ns.missing }} nicht verfügbar · {{ ns.unknown }} unbekannt\n\n[Alle Werte ansehen](/dashboard-mqtt-geraete/ess-ergaenzungen)"
+        },
+        {
+          "type": "markdown",
+          "title": "Bekannte Integrationslücken",
+          "content": "**UVR16X2:** Die bisherigen `sensor.node_1_*`-Entitäten fehlen. Die bestehenden Karten bleiben erhalten.\n\n**Außenlicht:** Die rechte Zigbee-Bridge und beide Leuchten waren bei der Prüfung nicht verfügbar.\n\n**Weitere MQTT-Quellen:** Frigate, zusätzliche Zigbee-Bridges, Zigbee-Router und Sonoff sind am Broker sichtbar, aber nicht vollständig als aktive HA-Geräte eingebunden. Gespeicherte Broker-Meldungen allein belegen keinen laufenden Betrieb.\n\n**ESS:** Die Ladeautomatik ist absichtlich deaktiviert; die Bilanzsperre betrifft die Planung, nicht den Empfang der Messwerte."
+        }
+      ]
+    },
+    {
+      "title": "ems-esp",
+      "path": "geraet-cb96c664",
+      "subview": true,
+      "cards": [
+        {
+          "type": "markdown",
+          "title": "ems-esp",
+          "content": "23 aktivierte Entitäten; 0 deaktivierte Entitäten. Einstellungen werden hier nur angezeigt.\n\n[Zur Übersicht](/dashboard-mqtt-geraete/uebersicht)"
+        },
+        {
+          "type": "markdown",
+          "title": "Werte",
+          "content": "{% set ids = [\"binary_sensor.system_status\", \"sensor.system_bus_status\", \"sensor.system_uptime\", \"sensor.system_uptime_sec\", \"binary_sensor.system_ntp_status\", \"sensor.system_freemem\", \"sensor.system_max_alloc\", \"sensor.system_mqttfails\", \"sensor.system_rxreceived\", \"sensor.system_rxfails\", \"sensor.system_txreads\", \"sensor.system_txwrites\", \"sensor.system_txfails\", \"binary_sensor.shower_active\", \"sensor.ems_esp_shower_duration\", \"sensor.ems_esp_shower_timestamp\", \"switch.scheduler_wp_an\", \"switch.scheduler_wp_aus\", \"switch.scheduler_wp_aus_mittag\", \"switch.scheduler_wp_an_nachts\", \"switch.scheduler_wp_aus_nachts\", \"switch.scheduler_wp_an_mittag\"] %}\n| Wert | Zustand |\n| :-- | :-- |\n{% for id in ids %}\n{% set value = states(id) %}\n| {{ state_attr(id, \"friendly_name\") or id }} | {{ \"Nicht verfügbar\" if value == \"unavailable\" else \"Unbekannt\" if value == \"unknown\" else value }} {{ state_attr(id, \"unit_of_measurement\") or \"\" }} |\n{% endfor %}"
+        },
+        {
+          "type": "markdown",
+          "title": "Weitere Werte",
+          "content": "{% set ids = [\"switch.scheduler_wp_aus_weekend\"] %}\n| Wert | Zustand |\n| :-- | :-- |\n{% for id in ids %}\n{% set value = states(id) %}\n| {{ state_attr(id, \"friendly_name\") or id }} | {{ \"Nicht verfügbar\" if value == \"unavailable\" else \"Unbekannt\" if value == \"unknown\" else value }} {{ state_attr(id, \"unit_of_measurement\") or \"\" }} |\n{% endfor %}"
+        }
+      ]
+    },
+    {
+      "title": "ems-esp Boiler",
+      "path": "geraet-125f7074",
+      "subview": true,
+      "cards": [
+        {
+          "type": "markdown",
+          "title": "ems-esp Boiler",
+          "content": "142 aktivierte Entitäten; 0 deaktivierte Entitäten. Einstellungen werden hier nur angezeigt.\n\n[Zur Übersicht](/dashboard-mqtt-geraete/uebersicht)"
+        },
+        {
+          "type": "markdown",
+          "title": "Werte",
+          "content": "{% set ids = [\"switch.boiler_heatingoff\", \"binary_sensor.boiler_heatingactive\", \"binary_sensor.boiler_tapwateractive\", \"number.boiler_selflowtemp\", \"sensor.boiler_heatingpumpmod\", \"sensor.boiler_outdoortemp\", \"sensor.boiler_curflowtemp\", \"sensor.boiler_rettemp\", \"sensor.boiler_syspress\", \"sensor.boiler_headertemp\", \"switch.boiler_heatingactivated\", \"number.boiler_heatingtemp\", \"binary_sensor.boiler_heatingpump\", \"number.boiler_selburnpow\", \"sensor.boiler_curburnpow\", \"sensor.boiler_burnstarts\", \"sensor.boiler_burnworkmin\", \"sensor.boiler_burn2workmin\", \"sensor.boiler_heatworkmin\", \"sensor.boiler_heatstarts\", \"sensor.boiler_ubauptime\", \"sensor.boiler_lastcode\"] %}\n| Wert | Zustand |\n| :-- | :-- |\n{% for id in ids %}\n{% set value = states(id) %}\n| {{ state_attr(id, \"friendly_name\") or id }} | {{ \"Nicht verfügbar\" if value == \"unavailable\" else \"Unbekannt\" if value == \"unknown\" else value }} {{ state_attr(id, \"unit_of_measurement\") or \"\" }} |\n{% endfor %}"
+        },
+        {
+          "type": "markdown",
+          "title": "Weitere Werte",
+          "content": "{% set ids = [\"sensor.boiler_servicecodenumber\", \"switch.boiler_emergencyops\", \"number.boiler_emergencytemp\", \"sensor.boiler_uptimetotal\", \"sensor.boiler_uptimecontrol\", \"sensor.boiler_uptimecompheating\", \"sensor.boiler_uptimecompcooling\", \"sensor.boiler_uptimecompww\", \"sensor.boiler_uptimecomppool\", \"sensor.boiler_totalcompstarts\", \"sensor.boiler_heatingstarts\", \"sensor.boiler_coolingstarts\", \"sensor.boiler_wwstarts2\", \"sensor.boiler_poolstarts\", \"sensor.boiler_nrgconstotal\", \"sensor.boiler_nrgconscomptotal\", \"sensor.boiler_nrgconscompheating\", \"sensor.boiler_nrgconscompww\", \"sensor.boiler_nrgconscompcooling\", \"sensor.boiler_nrgconscomppool\", \"sensor.boiler_auxelecheatnrgconstotal\", \"sensor.boiler_auxelecheatnrgconsheating\"] %}\n| Wert | Zustand |\n| :-- | :-- |\n{% for id in ids %}\n{% set value = states(id) %}\n| {{ state_attr(id, \"friendly_name\") or id }} | {{ \"Nicht verfügbar\" if value == \"unavailable\" else \"Unbekannt\" if value == \"unknown\" else value }} {{ state_attr(id, \"unit_of_measurement\") or \"\" }} |\n{% endfor %}"
+        },
+        {
+          "type": "markdown",
+          "title": "Weitere Werte",
+          "content": "{% set ids = [\"sensor.boiler_auxelecheatnrgconsww\", \"sensor.boiler_auxelecheatnrgconspool\", \"sensor.boiler_nrgsupptotal\", \"sensor.boiler_nrgsuppheating\", \"sensor.boiler_nrgsuppww\", \"sensor.boiler_nrgsuppcooling\", \"sensor.boiler_nrgsupppool\", \"sensor.boiler_hppower\", \"binary_sensor.boiler_hpcompon\", \"sensor.boiler_hpactivity\", \"sensor.boiler_hpbrinepumpspd\", \"binary_sensor.boiler_hpswitchvalve\", \"sensor.boiler_hpcompspd\", \"sensor.boiler_hpcircspd\", \"sensor.boiler_hpbrinein\", \"sensor.boiler_hpbrineout\", \"sensor.boiler_hptc0\", \"sensor.boiler_hptc1\", \"sensor.boiler_hptc3\", \"sensor.boiler_hptr1\", \"sensor.boiler_hptr3\", \"sensor.boiler_hptr5\"] %}\n| Wert | Zustand |\n| :-- | :-- |\n{% for id in ids %}\n{% set value = states(id) %}\n| {{ state_attr(id, \"friendly_name\") or id }} | {{ \"Nicht verfügbar\" if value == \"unavailable\" else \"Unbekannt\" if value == \"unknown\" else value }} {{ state_attr(id, \"unit_of_measurement\") or \"\" }} |\n{% endfor %}"
+        },
+        {
+          "type": "markdown",
+          "title": "Weitere Werte",
+          "content": "{% set ids = [\"sensor.boiler_hptr6\", \"sensor.boiler_hptl2\", \"sensor.boiler_hppl1\", \"sensor.boiler_hpph1\", \"number.boiler_poolsettemp\", \"sensor.boiler_hp4way\", \"text.boiler_hpin1opt\", \"text.boiler_hpin2opt\", \"text.boiler_hpin3opt\", \"text.boiler_hpin4opt\", \"select.boiler_maxheatcomp\", \"select.boiler_maxheatheat\", \"select.boiler_maxheatdhw\", \"switch.boiler_mandefrost\", \"switch.boiler_pvcooling\", \"switch.boiler_auxheateronly\", \"switch.boiler_auxheateroff\", \"binary_sensor.boiler_auxheaterstatus\", \"number.boiler_auxheaterdelay\", \"number.boiler_auxmaxlimit\", \"number.boiler_auxlimitstart\", \"select.boiler_auxheatrmode\"] %}\n| Wert | Zustand |\n| :-- | :-- |\n{% for id in ids %}\n{% set value = states(id) %}\n| {{ state_attr(id, \"friendly_name\") or id }} | {{ \"Nicht verfügbar\" if value == \"unavailable\" else \"Unbekannt\" if value == \"unknown\" else value }} {{ state_attr(id, \"unit_of_measurement\") or \"\" }} |\n{% endfor %}"
+        },
+        {
+          "type": "markdown",
+          "title": "Weitere Werte",
+          "content": "{% set ids = [\"number.boiler_hphystheat\", \"number.boiler_hphystcool\", \"number.boiler_hphystpool\", \"select.boiler_silentmode\", \"number.boiler_silentfrom\", \"number.boiler_silentto\", \"number.boiler_mintempsilent\", \"number.boiler_tempparmode\", \"sensor.boiler_auxheatmix\", \"number.boiler_tempdiffheat\", \"number.boiler_tempdiffcool\", \"switch.boiler_vpcooling\", \"switch.boiler_heatcable\", \"switch.boiler_vc0valve\", \"switch.boiler_primepump\", \"number.boiler_primepumpmod\", \"switch.boiler_hp3way\", \"switch.boiler_elheatstep1\", \"switch.boiler_elheatstep2\", \"switch.boiler_elheatstep3\", \"binary_sensor.boiler_hpea0\", \"switch.boiler_wwalternatingop\"] %}\n| Wert | Zustand |\n| :-- | :-- |\n{% for id in ids %}\n{% set value = states(id) %}\n| {{ state_attr(id, \"friendly_name\") or id }} | {{ \"Nicht verfügbar\" if value == \"unavailable\" else \"Unbekannt\" if value == \"unknown\" else value }} {{ state_attr(id, \"unit_of_measurement\") or \"\" }} |\n{% endfor %}"
+        },
+        {
+          "type": "markdown",
+          "title": "Weitere Werte",
+          "content": "{% set ids = [\"number.boiler_wwaltopprioheat\", \"number.boiler_wwaltopprioww\", \"number.boiler_wwcomfoff\", \"number.boiler_wwecooff\", \"number.boiler_wwecoplusoff\", \"switch.boiler_hpcircpumpww\", \"sensor.boiler_wwsettemp\", \"number.boiler_wwseltemp\", \"number.boiler_wwseltemplow\", \"number.boiler_wwseltempsingle\", \"select.boiler_wwcomfort1\", \"number.boiler_wwflowtempoffset\", \"switch.boiler_wwcircpump\", \"number.boiler_wwhyston\", \"number.boiler_wwhystoff\", \"number.boiler_wwdisinfectiontemp\", \"select.boiler_wwcircmode\", \"switch.boiler_wwcirc\", \"sensor.boiler_wwcurflow\", \"switch.boiler_wwactivated\", \"switch.boiler_wwonetime\", \"switch.boiler_wwdisinfecting\"] %}\n| Wert | Zustand |\n| :-- | :-- |\n{% for id in ids %}\n{% set value = states(id) %}\n| {{ state_attr(id, \"friendly_name\") or id }} | {{ \"Nicht verfügbar\" if value == \"unavailable\" else \"Unbekannt\" if value == \"unknown\" else value }} {{ state_attr(id, \"unit_of_measurement\") or \"\" }} |\n{% endfor %}"
+        },
+        {
+          "type": "markdown",
+          "title": "Weitere Werte",
+          "content": "{% set ids = [\"binary_sensor.boiler_wwcharging\", \"binary_sensor.boiler_wwrecharging\", \"binary_sensor.boiler_wwtempok\", \"binary_sensor.boiler_ww3wayvalve\", \"sensor.boiler_wwstarts\", \"sensor.boiler_wwworkm\", \"number.boiler_wwtempecoplus\", \"switch.boiler_wwchargeoptimization\", \"number.boiler_wwmaxtemp\", \"sensor.boiler_servicecode\"] %}\n| Wert | Zustand |\n| :-- | :-- |\n{% for id in ids %}\n{% set value = states(id) %}\n| {{ state_attr(id, \"friendly_name\") or id }} | {{ \"Nicht verfügbar\" if value == \"unavailable\" else \"Unbekannt\" if value == \"unknown\" else value }} {{ state_attr(id, \"unit_of_measurement\") or \"\" }} |\n{% endfor %}"
+        }
+      ]
+    },
+    {
+      "title": "ems-esp Thermostat",
+      "path": "geraet-ca530bc2",
+      "subview": true,
+      "cards": [
+        {
+          "type": "markdown",
+          "title": "ems-esp Thermostat",
+          "content": "60 aktivierte Entitäten; 0 deaktivierte Entitäten. Einstellungen werden hier nur angezeigt.\n\n[Zur Übersicht](/dashboard-mqtt-geraete/uebersicht)"
+        },
+        {
+          "type": "markdown",
+          "title": "Werte",
+          "content": "{% set ids = [\"text.thermostat_datetime\", \"number.thermostat_intoffset\", \"sensor.thermostat_floordry\", \"sensor.thermostat_dampedoutdoortemp\", \"sensor.thermostat_floordrytemp\", \"select.thermostat_building\", \"number.thermostat_minexttemp\", \"switch.thermostat_damping\", \"select.thermostat_wwmode\", \"select.thermostat_wwcircmode\", \"number.thermostat_wwchargeduration\", \"switch.thermostat_wwcharge\", \"switch.thermostat_wwdisinfecting\", \"select.thermostat_wwdisinfectday\", \"number.thermostat_wwdisinfecttime\", \"number.thermostat_energycostratio\", \"switch.thermostat_pvenableww\", \"number.thermostat_pvraiseheat\", \"number.thermostat_pvlowercool\", \"number.thermostat_hc1_seltemp\", \"select.thermostat_hc1_mode\", \"sensor.thermostat_hc1_modetype\"] %}\n| Wert | Zustand |\n| :-- | :-- |\n{% for id in ids %}\n{% set value = states(id) %}\n| {{ state_attr(id, \"friendly_name\") or id }} | {{ \"Nicht verfügbar\" if value == \"unavailable\" else \"Unbekannt\" if value == \"unknown\" else value }} {{ state_attr(id, \"unit_of_measurement\") or \"\" }} |\n{% endfor %}"
+        },
+        {
+          "type": "markdown",
+          "title": "Weitere Werte",
+          "content": "{% set ids = [\"number.thermostat_hc1_ecotemp\", \"number.thermostat_hc1_manualtemp\", \"number.thermostat_hc1_comforttemp\", \"number.thermostat_hc1_summertemp\", \"number.thermostat_hc1_designtemp\", \"number.thermostat_hc1_offsettemp\", \"number.thermostat_hc1_minflowtemp\", \"number.thermostat_hc1_maxflowtemp\", \"number.thermostat_hc1_roominfluence\", \"number.thermostat_hc1_roominflfactor\", \"sensor.thermostat_hc1_curroominfl\", \"select.thermostat_hc1_nofrostmode\", \"number.thermostat_hc1_nofrosttemp\", \"sensor.thermostat_hc1_targetflowtemp\", \"select.thermostat_hc1_heatingtype\", \"select.thermostat_hc1_hpoperatingmode\", \"sensor.thermostat_hc1_hpoperatingstate\", \"select.thermostat_hc1_controlmode\", \"select.thermostat_hc1_program\", \"number.thermostat_hc1_tempautotemp\", \"sensor.thermostat_hc1_remoteseltemp\", \"number.thermostat_hc1_fastheatup\"] %}\n| Wert | Zustand |\n| :-- | :-- |\n{% for id in ids %}\n{% set value = states(id) %}\n| {{ state_attr(id, \"friendly_name\") or id }} | {{ \"Nicht verfügbar\" if value == \"unavailable\" else \"Unbekannt\" if value == \"unknown\" else value }} {{ state_attr(id, \"unit_of_measurement\") or \"\" }} |\n{% endfor %}"
+        },
+        {
+          "type": "markdown",
+          "title": "Weitere Werte",
+          "content": "{% set ids = [\"switch.thermostat_hc1_switchonoptimization\", \"select.thermostat_hc1_reducemode\", \"number.thermostat_hc1_noreducetemp\", \"number.thermostat_hc1_reducetemp\", \"switch.thermostat_hc1_wwprio\", \"switch.thermostat_hc1_cooling\", \"binary_sensor.thermostat_hc1_coolingon\", \"select.thermostat_hc1_hpmode\", \"number.thermostat_hc1_dewoffset\", \"number.thermostat_hc1_roomtempdiff\", \"number.thermostat_hc1_hpminflowtemp\", \"select.thermostat_hc1_control\", \"climate.thermostat_hc1\", \"sensor.thermostat_hc1_summermode\", \"sensor.thermostat_wwextra1\", \"select.ems_esp_thermostat_hk1_einstellung_sommerbetrieb\"] %}\n| Wert | Zustand |\n| :-- | :-- |\n{% for id in ids %}\n{% set value = states(id) %}\n| {{ state_attr(id, \"friendly_name\") or id }} | {{ \"Nicht verfügbar\" if value == \"unavailable\" else \"Unbekannt\" if value == \"unknown\" else value }} {{ state_attr(id, \"unit_of_measurement\") or \"\" }} |\n{% endfor %}"
+        }
+      ]
+    },
+    {
+      "title": "ems-esp-oel",
+      "path": "geraet-55b53c45",
+      "subview": true,
+      "cards": [
+        {
+          "type": "markdown",
+          "title": "ems-esp-oel",
+          "content": "10 aktivierte Entitäten; 0 deaktivierte Entitäten. Einstellungen werden hier nur angezeigt.\n\n[Zur Übersicht](/dashboard-mqtt-geraete/uebersicht)"
+        },
+        {
+          "type": "markdown",
+          "title": "Werte",
+          "content": "{% set ids = [\"sensor.system_ems_bus\", \"sensor.system_uptime_sec_2\", \"sensor.system_free_memory\", \"sensor.system_mqtt_fails\", \"sensor.system_rx_received\", \"sensor.system_rx_fails\", \"sensor.system_tx_reads\", \"sensor.system_tx_writes\", \"sensor.system_tx_fails\", \"sensor.system_version\"] %}\n| Wert | Zustand |\n| :-- | :-- |\n{% for id in ids %}\n{% set value = states(id) %}\n| {{ state_attr(id, \"friendly_name\") or id }} | {{ \"Nicht verfügbar\" if value == \"unavailable\" else \"Unbekannt\" if value == \"unknown\" else value }} {{ state_attr(id, \"unit_of_measurement\") or \"\" }} |\n{% endfor %}"
+        }
+      ]
+    },
+    {
+      "title": "ems-esp-oel Boiler",
+      "path": "geraet-2346c8b6",
+      "subview": true,
+      "cards": [
+        {
+          "type": "markdown",
+          "title": "ems-esp-oel Boiler",
+          "content": "83 aktivierte Entitäten; 0 deaktivierte Entitäten. Einstellungen werden hier nur angezeigt.\n\n[Zur Übersicht](/dashboard-mqtt-geraete/uebersicht)"
+        },
+        {
+          "type": "markdown",
+          "title": "Werte",
+          "content": "{% set ids = [\"select.boiler_reset\", \"switch.boiler_force_heating_off\", \"binary_sensor.boiler_heating_active\", \"binary_sensor.boiler_tapwater_active\", \"number.boiler_selected_flow_temperature\", \"sensor.boiler_heating_pump_modulation\", \"sensor.boiler_current_flow_temperature\", \"sensor.boiler_return_temperature\", \"sensor.boiler_exhaust_temperature\", \"binary_sensor.boiler_gas\", \"sensor.boiler_flame_current\", \"binary_sensor.boiler_fan\", \"binary_sensor.boiler_ignition\", \"number.boiler_burner_min_power\", \"number.boiler_burner_max_power\", \"number.boiler_burner_min_period\", \"sensor.boiler_burner_current_power_absolute\", \"sensor.boiler_heating_block\", \"number.boiler_hysteresis_on_temperature\", \"number.boiler_hysteresis_off_temperature\", \"switch.boiler_heatingcurve_on\", \"number.boiler_heatingcurve_base\"] %}\n| Wert | Zustand |\n| :-- | :-- |\n{% for id in ids %}\n{% set value = states(id) %}\n| {{ state_attr(id, \"friendly_name\") or id }} | {{ \"Nicht verfügbar\" if value == \"unavailable\" else \"Unbekannt\" if value == \"unknown\" else value }} {{ state_attr(id, \"unit_of_measurement\") or \"\" }} |\n{% endfor %}"
+        },
+        {
+          "type": "markdown",
+          "title": "Weitere Werte",
+          "content": "{% set ids = [\"number.boiler_heatingcurve_end\", \"number.boiler_summer_temperature\", \"switch.boiler_nofrost_mode\", \"number.boiler_nofrost_temperature\", \"switch.boiler_heating_activated\", \"number.boiler_heating_temperature\", \"binary_sensor.boiler_heating_pump\", \"number.boiler_boiler_pump_max_power\", \"number.boiler_boiler_pump_min_power\", \"select.boiler_boiler_pump_characteristic\", \"number.boiler_burner_selected_max_power\", \"sensor.boiler_burner_current_power\", \"sensor.boiler_burner_starts\", \"sensor.boiler_total_burner_operating_time\", \"sensor.boiler_burner_stage_2_operating_time\", \"sensor.boiler_total_heat_operating_time\", \"sensor.boiler_burner_starts_heating\", \"sensor.boiler_total_uba_operating_time\", \"sensor.boiler_last_error_code\", \"sensor.boiler_service_code\", \"sensor.boiler_service_code_number\", \"sensor.boiler_maintenance_message\"] %}\n| Wert | Zustand |\n| :-- | :-- |\n{% for id in ids %}\n{% set value = states(id) %}\n| {{ state_attr(id, \"friendly_name\") or id }} | {{ \"Nicht verfügbar\" if value == \"unavailable\" else \"Unbekannt\" if value == \"unknown\" else value }} {{ state_attr(id, \"unit_of_measurement\") or \"\" }} |\n{% endfor %}"
+        },
+        {
+          "type": "markdown",
+          "title": "Weitere Werte",
+          "content": "{% set ids = [\"select.boiler_maintenance_scheduled\", \"number.boiler_time_to_next_maintenance\", \"text.boiler_next_maintenance_date\", \"switch.boiler_emergency_operation\", \"number.boiler_emergency_temperature\", \"sensor.boiler_meter_heating\", \"sensor.boiler_dhw_meter\", \"sensor.boiler_gas_meter_heating\", \"sensor.boiler_dhw_gas_meter\", \"sensor.boiler_energy_heating_2\", \"sensor.boiler_dhw_energy_2\", \"sensor.boiler_dhw_set_temperature\", \"number.boiler_dhw_selected_temperature\", \"number.boiler_dhw_selected_lower_temperature\", \"number.boiler_dhw_single_charge_temperature\", \"select.boiler_dhw_comfort_mode\", \"number.boiler_dhw_flow_temperature_offset\", \"switch.boiler_dhw_charge_optimization\", \"number.boiler_dhw_maximum_temperature\", \"switch.boiler_dhw_circulation_pump_available\", \"number.boiler_dhw_hysteresis_on_temperature\", \"number.boiler_dhw_hysteresis_off_temperature\"] %}\n| Wert | Zustand |\n| :-- | :-- |\n{% for id in ids %}\n{% set value = states(id) %}\n| {{ state_attr(id, \"friendly_name\") or id }} | {{ \"Nicht verfügbar\" if value == \"unavailable\" else \"Unbekannt\" if value == \"unknown\" else value }} {{ state_attr(id, \"unit_of_measurement\") or \"\" }} |\n{% endfor %}"
+        },
+        {
+          "type": "markdown",
+          "title": "Weitere Werte",
+          "content": "{% set ids = [\"number.boiler_dhw_disinfection_temperature\", \"select.boiler_dhw_circulation_pump_mode\", \"switch.boiler_dhw_circulation_active\", \"sensor.boiler_dhw_current_tap_water_flow\", \"switch.boiler_dhw_activated\", \"switch.boiler_dhw_one_time_charging\", \"switch.boiler_dhw_disinfecting\", \"binary_sensor.boiler_dhw_charging\", \"binary_sensor.boiler_dhw_recharging\", \"binary_sensor.boiler_dhw_temperature_ok\", \"binary_sensor.boiler_dhw_3_way_valve_active\", \"sensor.boiler_dhw_starts\", \"sensor.boiler_dhw_active_time\", \"number.boiler_nominal_power\", \"sensor.boiler_total_energy\", \"sensor.boiler_energy_heating\", \"sensor.boiler_dhw_energy\"] %}\n| Wert | Zustand |\n| :-- | :-- |\n{% for id in ids %}\n{% set value = states(id) %}\n| {{ state_attr(id, \"friendly_name\") or id }} | {{ \"Nicht verfügbar\" if value == \"unavailable\" else \"Unbekannt\" if value == \"unknown\" else value }} {{ state_attr(id, \"unit_of_measurement\") or \"\" }} |\n{% endfor %}"
+        }
+      ]
+    },
+    {
+      "title": "ems-esp-oel Thermostat",
+      "path": "geraet-9d6ab859",
+      "subview": true,
+      "cards": [
+        {
+          "type": "markdown",
+          "title": "ems-esp-oel Thermostat",
+          "content": "8 aktivierte Entitäten; 0 deaktivierte Entitäten. Einstellungen werden hier nur angezeigt.\n\n[Zur Übersicht](/dashboard-mqtt-geraete/uebersicht)"
+        },
+        {
+          "type": "markdown",
+          "title": "Werte",
+          "content": "{% set ids = [\"text.thermostat_date_time\", \"number.thermostat_internal_temperature_offset\", \"sensor.thermostat_floor_drying\", \"sensor.thermostat_damped_outdoor_temperature\", \"sensor.thermostat_floor_drying_temperature\", \"select.thermostat_building_type\", \"number.thermostat_minimal_external_temperature\", \"switch.thermostat_damping_outdoor_temperature\"] %}\n| Wert | Zustand |\n| :-- | :-- |\n{% for id in ids %}\n{% set value = states(id) %}\n| {{ state_attr(id, \"friendly_name\") or id }} | {{ \"Nicht verfügbar\" if value == \"unavailable\" else \"Unbekannt\" if value == \"unknown\" else value }} {{ state_attr(id, \"unit_of_measurement\") or \"\" }} |\n{% endfor %}"
+        }
+      ]
+    },
+    {
+      "title": "Zigbee-haus-links-vorne",
+      "path": "geraet-1eb7bed2",
+      "subview": true,
+      "cards": [
+        {
+          "type": "markdown",
+          "title": "Zigbee-haus-links-vorne",
+          "content": "5 aktivierte Entitäten; 3 deaktivierte Entitäten. Einstellungen werden hier nur angezeigt.\n\n[Zur Übersicht](/dashboard-mqtt-geraete/uebersicht)"
+        },
+        {
+          "type": "markdown",
+          "title": "Werte",
+          "content": "{% set ids = [\"binary_sensor.zigbee2mqtt_bridge_connection_state\", \"button.zigbee2mqtt_bridge_restart\", \"select.zigbee2mqtt_bridge_log_level\", \"sensor.zigbee2mqtt_bridge_version\", \"switch.zigbee2mqtt_bridge_permit_join\"] %}\n| Wert | Zustand |\n| :-- | :-- |\n{% for id in ids %}\n{% set value = states(id) %}\n| {{ state_attr(id, \"friendly_name\") or id }} | {{ \"Nicht verfügbar\" if value == \"unavailable\" else \"Unbekannt\" if value == \"unknown\" else value }} {{ state_attr(id, \"unit_of_measurement\") or \"\" }} |\n{% endfor %}"
+        }
+      ]
+    },
+    {
+      "title": "Zigbee-haus-rechts-vorne",
+      "path": "geraet-8d65a794",
+      "subview": true,
+      "cards": [
+        {
+          "type": "markdown",
+          "title": "Zigbee-haus-rechts-vorne",
+          "content": "5 aktivierte Entitäten; 3 deaktivierte Entitäten. Einstellungen werden hier nur angezeigt.\n\n[Zur Übersicht](/dashboard-mqtt-geraete/uebersicht)"
+        },
+        {
+          "type": "markdown",
+          "title": "Werte",
+          "content": "{% set ids = [\"binary_sensor.zigbee2mqtt_bridge_connection_state_2\", \"button.zigbee2mqtt_bridge_restart_2\", \"select.zigbee2mqtt_bridge_log_level_2\", \"sensor.zigbee2mqtt_bridge_version_2\", \"switch.zigbee2mqtt_bridge_permit_join_2\"] %}\n| Wert | Zustand |\n| :-- | :-- |\n{% for id in ids %}\n{% set value = states(id) %}\n| {{ state_attr(id, \"friendly_name\") or id }} | {{ \"Nicht verfügbar\" if value == \"unavailable\" else \"Unbekannt\" if value == \"unknown\" else value }} {{ state_attr(id, \"unit_of_measurement\") or \"\" }} |\n{% endfor %}"
+        }
+      ]
+    },
+    {
+      "title": "0x00158d0008ff3a2b",
+      "path": "geraet-4a5e9f0e",
+      "subview": true,
+      "cards": [
+        {
+          "type": "markdown",
+          "title": "0x00158d0008ff3a2b",
+          "content": "2 aktivierte Entitäten; 2 deaktivierte Entitäten. Einstellungen werden hier nur angezeigt.\n\n[Zur Übersicht](/dashboard-mqtt-geraete/uebersicht)"
+        },
+        {
+          "type": "markdown",
+          "title": "Werte",
+          "content": "{% set ids = [\"select.0x00158d0008ff3a2b_power_on_behavior\", \"light.0x00158d0008ff3a2b\"] %}\n| Wert | Zustand |\n| :-- | :-- |\n{% for id in ids %}\n{% set value = states(id) %}\n| {{ state_attr(id, \"friendly_name\") or id }} | {{ \"Nicht verfügbar\" if value == \"unavailable\" else \"Unbekannt\" if value == \"unknown\" else value }} {{ state_attr(id, \"unit_of_measurement\") or \"\" }} |\n{% endfor %}"
+        }
+      ]
+    },
+    {
+      "title": "0x00158d0008ff3547",
+      "path": "geraet-fb38252e",
+      "subview": true,
+      "cards": [
+        {
+          "type": "markdown",
+          "title": "0x00158d0008ff3547",
+          "content": "2 aktivierte Entitäten; 2 deaktivierte Entitäten. Einstellungen werden hier nur angezeigt.\n\n[Zur Übersicht](/dashboard-mqtt-geraete/uebersicht)"
+        },
+        {
+          "type": "markdown",
+          "title": "Werte",
+          "content": "{% set ids = [\"light.0x00158d0008ff3547\", \"select.0x00158d0008ff3547_power_on_behavior\"] %}\n| Wert | Zustand |\n| :-- | :-- |\n{% for id in ids %}\n{% set value = states(id) %}\n| {{ state_attr(id, \"friendly_name\") or id }} | {{ \"Nicht verfügbar\" if value == \"unavailable\" else \"Unbekannt\" if value == \"unknown\" else value }} {{ state_attr(id, \"unit_of_measurement\") or \"\" }} |\n{% endfor %}"
+        }
+      ]
+    },
+    {
+      "title": "0xf0d1b8be240c6702",
+      "path": "geraet-0f8e06bb",
+      "subview": true,
+      "cards": [
+        {
+          "type": "markdown",
+          "title": "0xf0d1b8be240c6702",
+          "content": "0 aktivierte Entitäten; 1 deaktivierte Entitäten. Einstellungen werden hier nur angezeigt.\n\n[Zur Übersicht](/dashboard-mqtt-geraete/uebersicht)"
+        },
+        {
+          "type": "markdown",
+          "title": "Keine aktiven Entitäten",
+          "content": "Für dieses Gerät sind derzeit alle registrierten Entitäten deaktiviert."
+        }
+      ]
+    },
+    {
+      "title": "Cerbo ESS + EV Shadow",
+      "path": "geraet-e4b9e718",
+      "subview": true,
+      "cards": [
+        {
+          "type": "markdown",
+          "title": "Cerbo ESS + EV Shadow",
+          "content": "11 aktivierte Entitäten; 0 deaktivierte Entitäten. Einstellungen werden hier nur angezeigt.\n\n[Zur Übersicht](/dashboard-mqtt-geraete/uebersicht)"
+        },
+        {
+          "type": "markdown",
+          "title": "Werte",
+          "content": "{% set ids = [\"binary_sensor.ev_connected\", \"sensor.plan_status\", \"sensor.ev_power\", \"sensor.ev_session_energy\", \"sensor.battery_soc\", \"sensor.min_soc\", \"sensor.current_price\", \"sensor.next_start\", \"sensor.next_end\", \"sensor.missing_kwh\", \"sensor.future_cycles\"] %}\n| Wert | Zustand |\n| :-- | :-- |\n{% for id in ids %}\n{% set value = states(id) %}\n| {{ state_attr(id, \"friendly_name\") or id }} | {{ \"Nicht verfügbar\" if value == \"unavailable\" else \"Unbekannt\" if value == \"unknown\" else value }} {{ state_attr(id, \"unit_of_measurement\") or \"\" }} |\n{% endfor %}"
+        }
+      ]
+    },
+    {
+      "title": "ESS – zusätzliche Messwerte und Einstellungen",
+      "path": "ess-ergaenzungen",
+      "subview": true,
+      "cards": [
+        {
+          "type": "markdown",
+          "title": "ESS – zusätzliche Messwerte und Einstellungen",
+          "content": "16 aktivierte Entitäten; 0 deaktivierte Entitäten. Einstellungen werden hier nur angezeigt.\n\n[Zur Übersicht](/dashboard-mqtt-geraete/uebersicht)"
+        },
+        {
+          "type": "markdown",
+          "title": "Werte",
+          "content": "{% set ids = [\"sensor.ess_shadow_status\", \"sensor.ess_shadow_plan\", \"sensor.ess_shadow_process\", \"sensor.ess_shadow_ev_power\", \"sensor.ess_shadow_session_energy\", \"sensor.ess_shadow_battery_soc\", \"sensor.ess_shadow_min_soc\", \"sensor.ess_shadow_current_price\", \"number.ess_shadow_ev_max_price\", \"number.ess_shadow_house_max_price\", \"number.ess_shadow_ev_fallback_hours\", \"number.ess_shadow_ev_fallback_target_soc\", \"number.ess_shadow_ev_fallback_usable_capacity_kwh\", \"switch.ess_shadow_ev_fallback_enabled\", \"sensor.ess_tesla_auto_status\", \"sensor.ess_tesla_price_opportunities\"] %}\n| Wert | Zustand |\n| :-- | :-- |\n{% for id in ids %}\n{% set value = states(id) %}\n| {{ state_attr(id, \"friendly_name\") or id }} | {{ \"Nicht verfügbar\" if value == \"unavailable\" else \"Unbekannt\" if value == \"unknown\" else value }} {{ state_attr(id, \"unit_of_measurement\") or \"\" }} |\n{% endfor %}"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,64 @@
+{
+  "views": [
+    {
+      "title": "Home",
+      "sections": [
+        {
+          "type": "grid",
+          "cards": [
+            {
+              "type": "heading",
+              "heading": "Außenlichter",
+              "heading_style": "title"
+            },
+            {
+              "type": "entities",
+              "entities": [
+                "light.0x00158d0008ff3a2b",
+                "select.0x00158d0008ff3a2b_power_on_behavior",
+                "light.0x00158d0008ff3547",
+                "select.0x00158d0008ff3547_power_on_behavior"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Verbindung & Diagnose",
+      "path": "mqtt-diagnose",
+      "icon": "mdi:lan-disconnect",
+      "cards": [
+        {
+          "type": "entities",
+          "title": "Zigbee-Verbindung",
+          "show_header_toggle": false,
+          "entities": [
+            {
+              "entity": "binary_sensor.zigbee2mqtt_bridge_connection_state",
+              "tap_action": {
+                "action": "more-info"
+              }
+            },
+            {
+              "entity": "binary_sensor.zigbee2mqtt_bridge_connection_state_2",
+              "tap_action": {
+                "action": "more-info"
+              }
+            }
+          ]
+        },
+        {
+          "type": "markdown",
+          "title": "Leuchten – gemeldeter Zustand",
+          "content": "{% set ids = [\"light.0x00158d0008ff3a2b\", \"light.0x00158d0008ff3547\"] %}\n| Wert | Zustand |\n| :-- | :-- |\n{% for id in ids %}\n{% set value = states(id) %}\n| {{ state_attr(id, \"friendly_name\") or id }} | {{ \"Nicht verfügbar\" if value == \"unavailable\" else \"Unbekannt\" if value == \"unknown\" else value }} {{ state_attr(id, \"unit_of_measurement\") or \"\" }} |\n{% endfor %}"
+        },
+        {
+          "type": "markdown",
+          "title": "Wenn Werte fehlen",
+          "content": "Beide vorhandenen Leuchten verwenden die Bridge **Zigbee-haus-rechts-vorne**. Meldet diese offline, sind die Leuchten nicht verfügbar. Die Karten allein können die Verbindung nicht herstellen.\n\n[Geräteübersicht](/dashboard-mqtt-geraete/uebersicht)"
+        }
+      ]
+    }
+  ]
+}

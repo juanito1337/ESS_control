@@ -1,0 +1,525 @@
+{
+  "title": "ESS Shadow",
+  "views": [
+    {
+      "title": "ESS Shadow",
+      "path": "ess-shadow",
+      "type": "sections",
+      "max_columns": 2,
+      "sections": [
+        {
+          "type": "grid",
+          "cards": [
+            {
+              "type": "heading",
+              "heading": "Überblick",
+              "icon": "mdi:eye-outline"
+            },
+            {
+              "type": "markdown",
+              "entity_id": [
+                "sensor.ess_shadow_status",
+                "sensor.ess_shadow_plan",
+                "sensor.ess_shadow_process"
+              ],
+              "content": "{% from 'ess_shadow.jinja' import snapshot %}\n{% set model = snapshot() | from_json %}\n{{ model.overview }}",
+              "tap_action": {
+                "action": "none"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              }
+            }
+          ]
+        },
+        {
+          "type": "grid",
+          "cards": [
+            {
+              "type": "heading",
+              "heading": "Ladeplanung",
+              "icon": "mdi:calendar-clock"
+            },
+            {
+              "type": "markdown",
+              "entity_id": [
+                "sensor.ess_shadow_status",
+                "sensor.ess_shadow_plan",
+                "sensor.ess_shadow_process"
+              ],
+              "content": "{% from 'ess_shadow.jinja' import snapshot %}\n{% set model = snapshot() | from_json %}\n{{ model.planning }}",
+              "tap_action": {
+                "action": "none"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              }
+            }
+          ]
+        },
+        {
+          "type": "grid",
+          "cards": [
+            {
+              "type": "heading",
+              "heading": "Verlauf",
+              "icon": "mdi:chart-line"
+            },
+            {
+              "type": "heading",
+              "heading": "24 Stunden empfangene Istwerte · ab Einrichtung, gemäß Recorder",
+              "heading_style": "subtitle"
+            },
+            {
+              "type": "history-graph",
+              "title": "Tatsächliche EV-Ladeleistung (kW)",
+              "hours_to_show": 24,
+              "entities": [
+                {
+                  "entity": "sensor.ess_shadow_ev_power",
+                  "name": "EV-Ladeleistung"
+                }
+              ]
+            },
+            {
+              "type": "history-graph",
+              "title": "Batteriespeicher und Mindest-SoC (%)",
+              "hours_to_show": 24,
+              "entities": [
+                {
+                  "entity": "sensor.ess_shadow_battery_soc",
+                  "name": "Batteriespeicher"
+                },
+                {
+                  "entity": "sensor.ess_shadow_min_soc",
+                  "name": "Mindest-SoC"
+                }
+              ]
+            },
+            {
+              "type": "history-graph",
+              "title": "Beobachteter Strompreis (EUR/kWh)",
+              "hours_to_show": 24,
+              "entities": [
+                {
+                  "entity": "sensor.ess_shadow_current_price",
+                  "name": "Empfangener aktueller Preis"
+                }
+              ]
+            },
+            {
+              "type": "history-graph",
+              "title": "Sessionzähler (kWh) · Rücksetzungen möglich",
+              "hours_to_show": 24,
+              "entities": [
+                {
+                  "entity": "sensor.ess_shadow_session_energy",
+                  "name": "Sessionzähler, keine Periodensumme"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "grid",
+          "cards": [
+            {
+              "type": "heading",
+              "heading": "Diagnose",
+              "icon": "mdi:information-outline"
+            },
+            {
+              "type": "markdown",
+              "entity_id": [
+                "sensor.ess_shadow_status",
+                "sensor.ess_shadow_plan",
+                "sensor.ess_shadow_process"
+              ],
+              "content": "{% from 'ess_shadow.jinja' import snapshot %}\n{% set model = snapshot() | from_json %}\n{{ model.diagnostics }}",
+              "tap_action": {
+                "action": "none"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Preise & Ladeplan",
+      "path": "ess-shadow-preise",
+      "icon": "mdi:chart-timeline-variant",
+      "type": "sections",
+      "max_columns": 2,
+      "sections": [
+        {
+          "type": "grid",
+          "column_span": 2,
+          "cards": [
+            {
+              "type": "entities",
+              "title": "Ladepreisgrenzen",
+              "show_header_toggle": false,
+              "entities": [
+                {
+                  "entity": "number.ess_shadow_ev_max_price",
+                  "name": "Maximaler Ladepreis Tesla"
+                },
+                {
+                  "entity": "number.ess_shadow_house_max_price",
+                  "name": "Maximaler Ladepreis Hausakku"
+                }
+              ]
+            },
+            {
+              "type": "entities",
+              "title": "Tesla-Ladeziel",
+              "show_header_toggle": false,
+              "visibility": [
+                {
+                  "condition": "state",
+                  "entity": "switch.ess_shadow_ev_fallback_enabled",
+                  "state": [
+                    "on",
+                    "off"
+                  ]
+                }
+              ],
+              "entities": [
+                {
+                  "entity": "switch.ess_shadow_ev_fallback_enabled",
+                  "name": "Vorschau aktivieren"
+                },
+                {
+                  "entity": "number.ess_shadow_ev_fallback_target_soc",
+                  "name": "Ladeziel (%)"
+                },
+                {
+                  "entity": "number.ess_shadow_ev_fallback_hours",
+                  "name": "Zeit ab Einstecken (h)"
+                },
+                {
+                  "entity": "number.ess_shadow_ev_fallback_usable_capacity_kwh",
+                  "name": "Nutzbare Tesla-Akkukapazität (kWh)"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "grid",
+          "cards": [
+            {
+              "type": "vertical-stack",
+              "cards": [
+                {
+                  "type": "markdown",
+                  "title": "Günstige Tesla-Preisfenster",
+                  "content": "{% from 'tesla_price_reminder.jinja' import live_prices, local_time, price, price_range -%}\n{% set prices = live_prices() | from_json -%}\n{% if not prices -%}\n  Preisdaten sind veraltet oder fehlen.\n{% else -%}\n  **Tesla-Wunschpreis** {{ price(prices.cap) }} €/kWh\n  {% set display = namespace(has_windows=false) %}\n  {% for window in prices.windows if as_timestamp(window.end) > prices.clock -%}\n    {% set display.has_windows = true -%}\n    - {% if as_timestamp(window.start) <= prices.clock %}Läuft bereits · belegter Abschnitt {% endif %}{{ local_time(window.start) }} bis {{ local_time(window.end) }} · {{ price_range(window) }}\n  {% endfor -%}\n  {% if not display.has_windows -%}\n    Keine günstigen Tesla-Preisfenster in den veröffentlichten Preisen.\n  {% endif %}\n  {% set midnight = now().replace(hour=0, minute=0, second=0, microsecond=0) -%}\n  {% if prices.coverage <= as_timestamp(midnight + timedelta(days=1)) -%}\n    Preise für morgen fehlen noch.\n  {% elif prices.coverage < as_timestamp(midnight + timedelta(days=2)) -%}\n    Preise für morgen liegen nur teilweise vor.\n  {% endif %}\n{% endif %}"
+                },
+                {
+                  "type": "entities",
+                  "show_header_toggle": false,
+                  "entities": [
+                    {
+                      "entity": "input_boolean.ess_tesla_price_reminder_enabled"
+                    },
+                    {
+                      "entity": "input_number.ess_tesla_price_reminder_lead_minutes"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "grid",
+          "cards": [
+            {
+              "type": "markdown",
+              "title": "Planstatus",
+              "entity_id": [
+                "sensor.ess_shadow_status",
+                "sensor.ess_shadow_plan"
+              ],
+              "content": "{% from 'ess_shadow.jinja' import snapshot %}\n{{ snapshot('summary') | trim }}",
+              "tap_action": {
+                "action": "none"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              }
+            }
+          ]
+        },
+        {
+          "type": "grid",
+          "cards": [
+            {
+              "type": "markdown",
+              "title": "Hausakku",
+              "entity_id": [
+                "sensor.ess_shadow_status"
+              ],
+              "content": "{% from 'ess_shadow.jinja' import snapshot %}\n{{ snapshot('house_battery') | trim }}",
+              "tap_action": {
+                "action": "none"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              }
+            }
+          ]
+        },
+        {
+          "type": "grid",
+          "column_span": 2,
+          "cards": [
+            {
+              "show_name": true,
+              "show_icon": true,
+              "type": "button",
+              "entity": "script.ess_tesla_preview_neu_planen",
+              "name": "Vorschau ab jetzt neu planen",
+              "icon": "mdi:calendar-refresh",
+              "show_state": false,
+              "tap_action": {
+                "action": "perform-action",
+                "perform_action": "script.ess_tesla_preview_neu_planen"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              }
+            },
+            {
+              "type": "markdown",
+              "title": "Tesla-Ladeplan · Vorschau",
+              "entity_id": [
+                "sensor.ess_shadow_status"
+              ],
+              "content": "{% import 'ess_shadow.jinja' as ess %}\n{% if ess.tesla_soc_pair is defined %}\n{{ ess.snapshot('ev_fallback') | trim }}\n{% else %}\n{% from 'ess_shadow.jinja' import fallback_time, berlin_time, read_ev_fallback %}\n{% macro tesla_soc_pair(report, clock) -%}\n{% set soc = report.get('soc') if report is mapping else none %}\n{% set observed = fallback_time(report.get('observed_at') if report is mapping else none) | from_json %}\n{% set valid = observed is not none and observed <= clock\n and soc is number and soc is not boolean and is_number(soc) and 0 <= soc <= 100 %}\n{{ ({'soc': soc, 'observed': observed} if valid else none) | to_json }}\n{%- endmacro %}\n\n{% macro ev_fallback(status_ok, status_attrs, clock) -%}\n{% set ev = read_ev_fallback(status_ok, status_attrs, clock) | from_json %}\n{% set preview = status_attrs.get('ev_fallback_preview') %}\n{% set preview = preview if status_ok and preview is mapping else {} %}\n{% set state = preview.get('state') %}\n{% set awaiting = fallback_time(preview.get('awaiting_soc_until')) | from_json %}\n{% set deadline = fallback_time(preview.get('deadline')) | from_json %}\n{% set waiting_for_fleet = state == 'WAITING_FOR_SOC' and awaiting is not none\n and clock < awaiting <= clock + 600 and (deadline is none or awaiting <= deadline) %}\n{% set measurement = tesla_soc_pair(preview.get('last_soc_report'), clock) | from_json %}\n{% if measurement is none %}\n{% set legacy = {'soc': preview.get('vehicle_soc'), 'observed_at': preview.get('soc_observed_at')} %}\n{% set measurement = tesla_soc_pair(legacy, clock) | from_json %}\n{% endif %}\n{% if measurement is none %}\nTesla-Ladestand: unbekannt · Messzeit unbekannt.\n{% else %}\n{% set age = clock - measurement.observed %}\n{% set age_label = (age / 60) | int ~ ' Min.' if age >= 60 else (age | int) ~ ' s' %}\nTesla-Ladestand: {{ measurement.soc }} % · Messzeit {{ berlin_time(measurement.observed, true) }} · {{ age_label }} alt.\n{% if age > 600 %}\n\nLetzter bekannter Ladestand. Seitdem liegt kein neuer Fleet-Messwert vor.\n{% endif %}\n{% endif %}\n\n{% if waiting_for_fleet %}\nWarte auf den ersten Tesla-Fleet-Messwert nach dem Einstecken. Bei wachem Tesla fragt Home Assistant etwa alle 10 Minuten ab. Wenn das Fahrzeug schläft, kann es länger dauern.\n{% elif ev.get('message') %}\n{{ ev.message }}\n{% else %}\n{% if ev.state == 'FALLBACK' %}\n**Zusätzliche Intervalle über Wunschpreis**\n{% elif ev.state == 'PARTIAL' %}\n**Teilplan. Ziel-SoC bis zur Frist voraussichtlich nicht erreichbar.**\n{% else %}\n**Vorschlag innerhalb des Wunschpreises**\n{% endif %}\n\nPlanungsvorschau für das Ladefenster ab Einstecken.\n\nZiel {{ ev.target_soc }} % bis {{ berlin_time(ev.deadline_ts, true) }}.\n\nGeplant **{{ '%.3f' | format(ev.planned_kwh) }} kWh** von {{ '%.3f' | format(ev.required_kwh) }} kWh Bedarf. Fehlmenge {{ '%.3f' | format(ev.missing_kwh) }} kWh.\n\nÜber Wunschpreis {{ '%.3f' | format(ev.above_cap_kwh) }} kWh · geschätzte Kosten {{ '%.2f' | format(ev.cost_eur) }} EUR.\n{% if ev.rows %}\n\n| Start (Berlin) | Ende (Berlin) | EUR/kWh | kWh | Preisgrenze |\n| --- | --- | ---: | ---: | --- |\n{% for row in ev.rows %}\n| {{ berlin_time(row.start, true) }} | {{ berlin_time(row.end, true) }} | {{ '%.6f' | format(row.price) }} | {{ '%.3f' | format(row.energy) }} | {{ '**über Wunschpreis**' if row.above else 'bis Wunschpreis' }} |\n{% endfor %}\n{% endif %}\n{% endif %}\n{%- endmacro %}\n{% set sensor = 'sensor.ess_shadow_status' %}\n{% set status_attrs = states[sensor].attributes if states[sensor] is defined and states[sensor] is not none else {} %}\n{% set clock = as_timestamp(now()) %}\n{% set observed_at = status_attrs.get('observed_at') %}\n{% set heartbeat = fallback_time(observed_at) | from_json %}\n{% set status_ok = status_attrs.get('schema_version') == 1 and status_attrs.get('schema_version') is not boolean and heartbeat is not none and 0 <= clock - heartbeat <= 30 and states(sensor) == observed_at %}\n{{ ev_fallback(status_ok, status_attrs, clock) | trim }}\n{% endif %}",
+              "tap_action": {
+                "action": "none"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              }
+            },
+            {
+              "type": "markdown",
+              "title": "Wallbox-Test",
+              "entity_id": [
+                "sensor.ess_shadow_status"
+              ],
+              "content": "{% set result = state_attr('sensor.ess_shadow_status', 'wallbox_test_result') %}\n{% set result = result if result is mapping else {} %}\n{% set phases = {\n  'STOPPING': 'Stopp wird geprüft', 'RECOVERY': 'Manuelle Prüfung erforderlich',\n  'IDLE': 'Test im Ruhezustand' } %}\n{% set reasons = {\n  'VEHICLE_STOPPED': 'Fahrzeug oder Wallbox haben den Ladevorgang vorzeitig beendet.',\n  'CHARGING_NOT_CONFIRMED': 'Der Ladestart wurde nicht bestätigt.',\n  'TEST_DURATION_REACHED': 'Vorgesehene Testdauer erreicht.',\n  'USER_STOP': 'Stopp manuell ausgelöst.', 'MANUAL_STOP': 'Stopp manuell ausgelöst.',\n  'PRICE_UNAVAILABLE_OR_TOO_HIGH': 'Strompreis fehlt, ist abgelaufen oder liegt über der Preisgrenze.',\n  'GRID_LIMIT': 'Netz- oder Phasengrenze erreicht.',\n  'WALLBOX_TEST_LIMIT': 'Stromgrenze des Wallbox-Tests erreicht.',\n  'BATTERY_BELOW_MIN_SOC': 'Hausakku liegt unter dem Mindest-SoC.',\n  'LIVE_DISABLED_OR_LIMITS_INVALID': 'Die lokale Testfreigabe oder eine Grenze war ungültig.',\n  'TELEMETRY_UNAVAILABLE': 'Messwerte fehlen oder sind veraltet.',\n  'IO_ERROR': 'Fehler beim Datenaustausch.',\n  'CLOCK_CHANGED': 'Die Uhrzeit des Cerbo hat sich während des Tests geändert.',\n  'TEST_CURRENT_NOT_CONFIRMED': 'Die Wallbox hat den Teststrom nicht bestätigt.',\n  'STOP_NOT_CONFIRMED': 'Der Ladestopp wurde nicht bestätigt.',\n  'RESTORE_NOT_CONFIRMED': 'Die Wallbox hat den ursprünglichen Sollstrom nicht bestätigt.',\n  'RESTORE_LIMIT_CHANGED': 'Der ursprüngliche Sollstrom überschreitet die aktuelle Wallbox-Grenze.',\n  'IDLE_LOST_DURING_RESTORE': 'Der Stillstand war bei der Wiederherstellung nicht mehr bestätigt.',\n  'EXTERNAL_MODE': 'Der Wallbox-Modus wurde außerhalb des Tests geändert.',\n  'EXTERNAL_CURRENT': 'Der Sollstrom wurde außerhalb des Tests geändert.',\n  'EXTERNAL_START': 'Ein Start außerhalb des Tests wurde erkannt.',\n  'EXTERNAL_STOP': 'Ein Stopp außerhalb des Tests wurde erkannt.',\n  'WALLBOX_NOT_MANUAL': 'Die Wallbox war nicht im manuellen Modus.',\n  'WALLBOX_STATUS': 'Die Wallbox meldete einen unerwarteten Zustand.',\n  'VEHICLE_NOT_CONNECTED_AND_STOPPED': 'Das Fahrzeug wurde nicht als verbunden und gestoppt erkannt.',\n  'JOURNAL_INVALID': 'Das Testjournal konnte nicht geprüft werden.',\n  'PENDING_JOURNAL': 'Ein früherer Test steht noch zur Prüfung aus.',\n  'JOURNAL_SAVE_NOT_CONFIRMED': 'Das Speichern des ursprünglichen Sollstroms wurde nicht bestätigt.',\n  'JOURNAL_CLEAR_NOT_CONFIRMED': 'Der Abschluss des Testjournals wurde nicht bestätigt.',\n  'RECOVERY_CONFIRMED': 'Der manuelle Abgleich wurde bestätigt.' } %}\n{% set phase = result.get('phase') %}\n{% set reason = result.get('reason') %}\n{% set raw_time = result.get('observed_at') %}\n{% set stamp = as_datetime(raw_time, none) if raw_time is string else none %}\n{% if phase is string and phase in phases and reason is string and reason in reasons\n  and stamp is not none and stamp.utcoffset() == timedelta(0) and stamp <= now() %}\n**{{ phases[phase] }}**\n\n{{ reasons[reason] }}\n\nEreignis am {{ as_local(stamp).strftime('%d.%m.%Y %H:%M:%S %z') }}.\n{% else %}\nNoch kein Wallbox-Testbericht verfügbar.\n{% endif %}",
+              "tap_action": {
+                "action": "none"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              }
+            }
+          ]
+        },
+        {
+          "type": "grid",
+          "column_span": 2,
+          "cards": [
+            {
+              "type": "markdown",
+              "title": "Heute",
+              "entity_id": [
+                "sensor.ess_shadow_status",
+                "sensor.ess_shadow_plan"
+              ],
+              "content": "{% from 'ess_shadow.jinja' import snapshot %}\n{{ snapshot('tariffs', 0) | trim }}",
+              "tap_action": {
+                "action": "none"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              }
+            }
+          ]
+        },
+        {
+          "type": "grid",
+          "column_span": 2,
+          "cards": [
+            {
+              "type": "markdown",
+              "title": "Morgen",
+              "entity_id": [
+                "sensor.ess_shadow_status",
+                "sensor.ess_shadow_plan"
+              ],
+              "content": "{% from 'ess_shadow.jinja' import snapshot %}\n{{ snapshot('tariffs', 1) | trim }}",
+              "tap_action": {
+                "action": "none"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "sections",
+      "max_columns": 4,
+      "title": "Tesla-Automatik",
+      "path": "tesla-automatik",
+      "sections": [
+        {
+          "type": "grid",
+          "cards": [
+            {
+              "type": "vertical-stack",
+              "cards": [
+                {
+                  "type": "markdown",
+                  "content": "### Automatik für den gemeinsamen Test vorbereitet\n**Automatik deaktiviert.** Der Regler bleibt bis zu unserem gemeinsamen Test ausgeschaltet. Deshalb ist sein Status aktuell nicht verfügbar. Deine bisherige Vorschau bleibt unter **Preise & Ladeplan** erreichbar."
+                },
+                {
+                  "type": "entities",
+                  "title": "Tesla-Ladeautomatik",
+                  "show_header_toggle": false,
+                  "entities": [
+                    {
+                      "entity": "switch.ess_tesla_auto_enabled",
+                      "name": "Automatik freigeben"
+                    }
+                  ]
+                },
+                {
+                  "type": "button",
+                  "entity": "button.ess_tesla_auto_stop",
+                  "name": "Automatik stoppen",
+                  "icon": "mdi:stop-circle-outline",
+                  "show_state": false,
+                  "tap_action": {
+                    "action": "perform-action",
+                    "perform_action": "button.press",
+                    "target": {
+                      "entity_id": "button.ess_tesla_auto_stop"
+                    }
+                  },
+                  "hold_action": {
+                    "action": "none"
+                  },
+                  "double_tap_action": {
+                    "action": "none"
+                  }
+                },
+                {
+                  "type": "markdown",
+                  "content": "{% from 'tesla_auto.jinja' import operation_card %} {{ operation_card() }}"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Verbindung & Diagnose",
+      "path": "mqtt-diagnose",
+      "icon": "mdi:heart-pulse",
+      "cards": [
+        {
+          "type": "entities",
+          "title": "Messwerte und Datenempfang",
+          "show_header_toggle": false,
+          "entities": [
+            {
+              "entity": "sensor.ess_shadow_process",
+              "tap_action": {
+                "action": "more-info"
+              }
+            },
+            {
+              "entity": "sensor.ess_shadow_status",
+              "tap_action": {
+                "action": "more-info"
+              }
+            },
+            {
+              "entity": "sensor.ess_shadow_current_price",
+              "tap_action": {
+                "action": "more-info"
+              }
+            },
+            {
+              "entity": "sensor.ess_shadow_battery_soc",
+              "tap_action": {
+                "action": "more-info"
+              }
+            },
+            {
+              "entity": "sensor.ess_shadow_min_soc",
+              "tap_action": {
+                "action": "more-info"
+              }
+            },
+            {
+              "entity": "sensor.ess_shadow_ev_power",
+              "tap_action": {
+                "action": "more-info"
+              }
+            },
+            {
+              "entity": "sensor.ess_shadow_session_energy",
+              "tap_action": {
+                "action": "more-info"
+              }
+            }
+          ]
+        },
+        {
+          "type": "markdown",
+          "title": "Bestätigte Einstellungen",
+          "content": "{% set ids = [\"number.ess_shadow_ev_max_price\", \"number.ess_shadow_house_max_price\", \"number.ess_shadow_ev_fallback_hours\", \"number.ess_shadow_ev_fallback_target_soc\", \"number.ess_shadow_ev_fallback_usable_capacity_kwh\", \"switch.ess_shadow_ev_fallback_enabled\"] %}\n| Wert | Zustand |\n| :-- | :-- |\n{% for id in ids %}\n{% set value = states(id) %}\n| {{ state_attr(id, \"friendly_name\") or id }} | {{ \"Nicht verfügbar\" if value == \"unavailable\" else \"Unbekannt\" if value == \"unknown\" else value }} {{ state_attr(id, \"unit_of_measurement\") or \"\" }} |\n{% endfor %}"
+        },
+        {
+          "type": "markdown",
+          "title": "Planung und Steuerung",
+          "content": "**Planstatus:** {{ states(\"sensor.ess_shadow_plan\") }}\n\n**Sperrgrund:** {{ state_attr(\"sensor.ess_shadow_plan\", \"reason\") or \"Kein Sperrgrund gemeldet\" }}\n\n**Tesla-Automatik:** {{ states(\"sensor.ess_tesla_auto_status\") }}\n\nDie Ladesteuerungs-Tabs wurden bewusst deaktiviert. `SESSION_RESTART_UNCERTAIN` betrifft die Sitzungsbilanz und sperrt die Planung; Messwerte können trotzdem ankommen.\n\n[Geräteübersicht](/dashboard-mqtt-geraete/uebersicht)"
+        }
+      ]
+    }
+  ]
+}
