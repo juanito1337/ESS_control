@@ -12,6 +12,35 @@
           "cards": [
             {
               "type": "heading",
+              "heading": "Wann liefen die Anlagen?",
+              "heading_style": "title"
+            },
+            {
+              "type": "history-graph",
+              "title": "Betriebszeiten – letzte 48 Stunden",
+              "hours_to_show": 48,
+              "entities": [
+                {
+                  "entity": "binary_sensor.boiler_hpcompon",
+                  "name": "Wärmepumpe · Kompressor"
+                },
+                {
+                  "entity": "binary_sensor.boiler_heating_active",
+                  "name": "Ölkessel · Heizen aktiv"
+                }
+              ]
+            },
+            {
+              "type": "markdown",
+              "content": "Die Balken zeigen die gemeldeten Ein-/Aus-Zeiten: **Kompressor der Wärmepumpe** und **Heizbetrieb des Ölkessels**. Unbekannte oder nicht verfügbare Zeiträume sind keine bestätigten Aus-Zeiten."
+            }
+          ]
+        },
+        {
+          "type": "grid",
+          "cards": [
+            {
+              "type": "heading",
               "heading": "Bosch Wärmepumpe",
               "heading_style": "title"
             },
@@ -380,6 +409,21 @@
           "type": "markdown",
           "title": "Heizung – Datenempfang",
           "content": "Wärmepumpe und Ölkessel senden MQTT-Daten. Nicht unterstützte oder nicht gelieferte Werte bleiben sichtbar als unbekannt bzw. nicht verfügbar.\n\n[Alle MQTT-Geräte und Werte](/dashboard-mqtt-geraete/uebersicht)"
+        },
+        {
+          "type": "history-graph",
+          "title": "Betriebszeiten – letzte 48 Stunden",
+          "hours_to_show": 48,
+          "entities": [
+            {
+              "entity": "binary_sensor.boiler_hpcompon",
+              "name": "Wärmepumpe · Kompressor"
+            },
+            {
+              "entity": "binary_sensor.boiler_heating_active",
+              "name": "Ölkessel · Heizen aktiv"
+            }
+          ]
         },
         {
           "type": "entities",
