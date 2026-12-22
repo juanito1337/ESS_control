@@ -3,8 +3,18 @@ title: ESS Shadow
 views:
   - title: ESS Shadow
     path: ess-shadow
+    icon: mdi:solar-power-variant
+    header:
+      layout: responsive
+      card:
+        type: markdown
+        text_only: true
+        content: |
+          # Energie & Fahrzeug
+          Messwerte, Ladeplanung und Hinweise zum Anlagenzustand.
     type: sections
     max_columns: 2
+    dense_section_placement: false
     sections:
       - type: grid
         cards:
@@ -102,9 +112,18 @@ views:
               action: none
   - title: Preise & Ladeplan
     path: ess-shadow-preise
+    header:
+      layout: responsive
+      card:
+        type: markdown
+        text_only: true
+        content: |
+          # Preise & Ladeplan
+          Aktuelle Daten zuerst · Vorschläge und Preisfenster darunter.
     icon: mdi:chart-timeline-variant
     type: sections
     max_columns: 2
+    dense_section_placement: false
     sections:
       - type: grid
         cards:
