@@ -1,15 +1,89 @@
 {
   "views": [
     {
-      "title": "Home",
+      "title": "Außenlicht",
+      "type": "sections",
+      "max_columns": 3,
+      "dense_section_placement": false,
+      "icon": "mdi:outdoor-lamp",
       "sections": [
         {
           "type": "grid",
           "cards": [
             {
               "type": "heading",
-              "heading": "Außenlichter",
-              "heading_style": "title"
+              "heading": "Gemeldeter Lichtzustand",
+              "heading_style": "title",
+              "icon": "mdi:lightbulb-group-outline"
+            },
+            {
+              "type": "tile",
+              "entity": "light.0x00158d0008ff3a2b",
+              "grid_options": {
+                "columns": 12,
+                "rows": 1
+              },
+              "icon": "mdi:outdoor-lamp",
+              "tap_action": {
+                "action": "none"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "icon_tap_action": {
+                "action": "none"
+              },
+              "icon_hold_action": {
+                "action": "none"
+              },
+              "icon_double_tap_action": {
+                "action": "none"
+              }
+            },
+            {
+              "type": "tile",
+              "entity": "light.0x00158d0008ff3547",
+              "grid_options": {
+                "columns": 12,
+                "rows": 1
+              },
+              "icon": "mdi:outdoor-lamp",
+              "tap_action": {
+                "action": "none"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "icon_tap_action": {
+                "action": "none"
+              },
+              "icon_hold_action": {
+                "action": "none"
+              },
+              "icon_double_tap_action": {
+                "action": "none"
+              }
+            },
+            {
+              "type": "markdown",
+              "content": "{% set ids = [\"light.0x00158d0008ff3a2b\", \"light.0x00158d0008ff3547\"] %}\n{% set ns = namespace(present=0, missing=0, unknown=0, unavailable=0) %}\n{% for id in ids %}\n  {% if states[id] is none %}{% set ns.missing = ns.missing + 1 %}\n  {% elif states(id) == 'unknown' %}{% set ns.unknown = ns.unknown + 1 %}\n  {% elif states(id) == 'unavailable' %}{% set ns.unavailable = ns.unavailable + 1 %}\n  {% else %}{% set ns.present = ns.present + 1 %}{% endif %}\n{% endfor %}\n**Außenleuchten:** {% if ns.missing or ns.unknown or ns.unavailable %}Quelle prüfen.\n\n**Fehlend: {{ ns.missing }}** · **Unbekannt: {{ ns.unknown }}** · **Nicht verfügbar: {{ ns.unavailable }}** · Mit gemeldetem Wert: {{ ns.present }}.\n\n„Fehlend“ bedeutet: In Home Assistant ist kein Zustandsobjekt vorhanden. Unbekannte oder nicht verfügbare Werte sind keine bestätigten Aus-Zustände oder Nullmessungen.\n{% else %}Für alle {{ ids | length }} Werte ist ein Zustand vorhanden. Das bestätigt keine aktuelle Geräteverbindung.{% endif %}\n\n[Quellen und Einzelwerte ansehen](/dashboard-ausenlicht/mqtt-diagnose)"
+            }
+          ]
+        },
+        {
+          "type": "grid",
+          "cards": [
+            {
+              "type": "heading",
+              "heading": "Außenleuchten bedienen",
+              "heading_style": "title",
+              "icon": "mdi:toggle-switch-outline"
             },
             {
               "type": "entities",
@@ -21,44 +95,235 @@
               ]
             }
           ]
+        },
+        {
+          "type": "grid",
+          "cards": [
+            {
+              "type": "heading",
+              "heading": "Verbindung & Geräte",
+              "heading_style": "title",
+              "icon": "mdi:lan-connect"
+            },
+            {
+              "type": "tile",
+              "entity": "binary_sensor.zigbee2mqtt_bridge_connection_state",
+              "grid_options": {
+                "columns": 12,
+                "rows": 1
+              },
+              "name": "Bridge · links vorne",
+              "icon": "mdi:access-point-network",
+              "tap_action": {
+                "action": "none"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "icon_tap_action": {
+                "action": "none"
+              },
+              "icon_hold_action": {
+                "action": "none"
+              },
+              "icon_double_tap_action": {
+                "action": "none"
+              }
+            },
+            {
+              "type": "tile",
+              "entity": "binary_sensor.zigbee2mqtt_bridge_connection_state_2",
+              "grid_options": {
+                "columns": 12,
+                "rows": 1
+              },
+              "name": "Bridge · rechts vorne",
+              "icon": "mdi:access-point-network",
+              "tap_action": {
+                "action": "none"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "icon_tap_action": {
+                "action": "none"
+              },
+              "icon_hold_action": {
+                "action": "none"
+              },
+              "icon_double_tap_action": {
+                "action": "none"
+              }
+            },
+            {
+              "type": "button",
+              "name": "Verbindung & Diagnose",
+              "icon": "mdi:heart-pulse",
+              "show_state": false,
+              "tap_action": {
+                "action": "navigate",
+                "navigation_path": "/dashboard-ausenlicht/mqtt-diagnose"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "grid_options": {
+                "columns": 12,
+                "rows": 2
+              }
+            },
+            {
+              "type": "button",
+              "name": "Alle MQTT-Geräte",
+              "icon": "mdi:lan-connect",
+              "show_state": false,
+              "tap_action": {
+                "action": "navigate",
+                "navigation_path": "/dashboard-mqtt-geraete/uebersicht"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "grid_options": {
+                "columns": 12,
+                "rows": 2
+              }
+            }
+          ]
         }
       ]
     },
     {
       "title": "Verbindung & Diagnose",
-      "path": "mqtt-diagnose",
-      "icon": "mdi:lan-disconnect",
-      "cards": [
+      "type": "sections",
+      "max_columns": 3,
+      "dense_section_placement": false,
+      "icon": "mdi:heart-pulse",
+      "sections": [
         {
-          "type": "entities",
-          "title": "Zigbee-Verbindung",
-          "show_header_toggle": false,
-          "entities": [
+          "type": "grid",
+          "cards": [
             {
-              "entity": "binary_sensor.zigbee2mqtt_bridge_connection_state",
-              "tap_action": {
-                "action": "more-info"
-              }
+              "type": "heading",
+              "heading": "Zigbee-Verbindung",
+              "heading_style": "title",
+              "icon": "mdi:access-point-network"
             },
             {
-              "entity": "binary_sensor.zigbee2mqtt_bridge_connection_state_2",
-              "tap_action": {
-                "action": "more-info"
-              }
+              "type": "entities",
+              "title": "Zigbee-Verbindung",
+              "show_header_toggle": false,
+              "entities": [
+                {
+                  "entity": "binary_sensor.zigbee2mqtt_bridge_connection_state",
+                  "tap_action": {
+                    "action": "more-info"
+                  }
+                },
+                {
+                  "entity": "binary_sensor.zigbee2mqtt_bridge_connection_state_2",
+                  "tap_action": {
+                    "action": "more-info"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "markdown",
+              "title": "Gemeldete Bridge-Zustände",
+              "content": "{% set ids = [\"binary_sensor.zigbee2mqtt_bridge_connection_state\", \"binary_sensor.zigbee2mqtt_bridge_connection_state_2\"] %}\n| Wert | Gemeldeter Zustand |\n| :-- | :-- |\n{% for id in ids %}\n{% set value = states(id) %}\n| {{ (state_attr(id, 'friendly_name') or id) | string | e | replace('|', '&#124;') | replace('\\n', ' ') }} | {% if states[id] is none %}Fehlend{% elif value == 'unknown' %}Unbekannt{% elif value == 'unavailable' %}Nicht verfügbar{% else %}{{ value | string | e | replace('|', '&#124;') | replace('\\n', ' ') }} {{ (state_attr(id, 'unit_of_measurement') or '') | string | e | replace('|', '&#124;') | replace('\\n', ' ') }}{% endif %} |\n{% endfor %}\n\n„Fehlend“: kein Zustandsobjekt in Home Assistant. „Unbekannt“ und „Nicht verfügbar“ bleiben getrennt; vorhandene Werte belegen keine aktuelle Geräteverbindung."
             }
           ]
         },
         {
-          "type": "markdown",
-          "title": "Leuchten – gemeldeter Zustand",
-          "content": "{% set ids = [\"light.0x00158d0008ff3a2b\", \"light.0x00158d0008ff3547\"] %}\n| Wert | Zustand |\n| :-- | :-- |\n{% for id in ids %}\n{% set value = states(id) %}\n| {{ state_attr(id, \"friendly_name\") or id }} | {{ \"Nicht verfügbar\" if value == \"unavailable\" else \"Unbekannt\" if value == \"unknown\" else value }} {{ state_attr(id, \"unit_of_measurement\") or \"\" }} |\n{% endfor %}"
+          "type": "grid",
+          "cards": [
+            {
+              "type": "heading",
+              "heading": "Außenleuchten",
+              "heading_style": "title",
+              "icon": "mdi:outdoor-lamp"
+            },
+            {
+              "type": "markdown",
+              "title": "Leuchten · gemeldeter Zustand",
+              "content": "{% set ids = [\"light.0x00158d0008ff3a2b\", \"light.0x00158d0008ff3547\"] %}\n| Wert | Gemeldeter Zustand |\n| :-- | :-- |\n{% for id in ids %}\n{% set value = states(id) %}\n| {{ (state_attr(id, 'friendly_name') or id) | string | e | replace('|', '&#124;') | replace('\\n', ' ') }} | {% if states[id] is none %}Fehlend{% elif value == 'unknown' %}Unbekannt{% elif value == 'unavailable' %}Nicht verfügbar{% else %}{{ value | string | e | replace('|', '&#124;') | replace('\\n', ' ') }} {{ (state_attr(id, 'unit_of_measurement') or '') | string | e | replace('|', '&#124;') | replace('\\n', ' ') }}{% endif %} |\n{% endfor %}\n\n„Fehlend“: kein Zustandsobjekt in Home Assistant. „Unbekannt“ und „Nicht verfügbar“ bleiben getrennt; vorhandene Werte belegen keine aktuelle Geräteverbindung."
+            },
+            {
+              "type": "markdown",
+              "title": "Datenquelle prüfen",
+              "content": "Die beiden vorhandenen Leuchten sind im bisherigen Export der Bridge **Zigbee-haus-rechts-vorne** zugeordnet. Die Zustände der Leuchten und der Bridge werden getrennt angezeigt. Ein vorhandener Wert bestätigt keine aktuelle Verbindung; die Karten allein stellen keine Verbindung her.\n\n[Geräteübersicht](/dashboard-mqtt-geraete/uebersicht)"
+            }
+          ]
         },
         {
-          "type": "markdown",
-          "title": "Wenn Werte fehlen",
-          "content": "Beide vorhandenen Leuchten verwenden die Bridge **Zigbee-haus-rechts-vorne**. Meldet diese offline, sind die Leuchten nicht verfügbar. Die Karten allein können die Verbindung nicht herstellen.\n\n[Geräteübersicht](/dashboard-mqtt-geraete/uebersicht)"
+          "type": "grid",
+          "cards": [
+            {
+              "type": "heading",
+              "heading": "Zurück & weitere Geräte",
+              "heading_style": "title",
+              "icon": "mdi:view-dashboard-outline"
+            },
+            {
+              "type": "button",
+              "name": "Außenlicht",
+              "icon": "mdi:outdoor-lamp",
+              "show_state": false,
+              "tap_action": {
+                "action": "navigate",
+                "navigation_path": "/dashboard-ausenlicht/0"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "grid_options": {
+                "columns": 12,
+                "rows": 2
+              }
+            },
+            {
+              "type": "button",
+              "name": "Alle MQTT-Geräte",
+              "icon": "mdi:lan-connect",
+              "show_state": false,
+              "tap_action": {
+                "action": "navigate",
+                "navigation_path": "/dashboard-mqtt-geraete/uebersicht"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "grid_options": {
+                "columns": 12,
+                "rows": 2
+              }
+            }
+          ]
         }
-      ]
+      ],
+      "path": "mqtt-diagnose",
+      "subview": true,
+      "back_path": "/dashboard-ausenlicht/0"
     }
-  ]
+  ],
+  "title": "Außenlicht"
 }
