@@ -1,19 +1,175 @@
 {
   "views": [
     {
+      "title": "Überblick",
       "type": "sections",
-      "max_columns": 4,
-      "icon": "mdi:alarm-light-outline",
-      "path": "main",
-      "title": "Main",
+      "max_columns": 3,
+      "dense_section_placement": false,
+      "icon": "mdi:radiator",
       "sections": [
         {
           "type": "grid",
           "cards": [
             {
               "type": "heading",
-              "heading": "Wann liefen die Anlagen?",
-              "heading_style": "title"
+              "heading": "Aktueller Betrieb",
+              "heading_style": "title",
+              "icon": "mdi:home-thermometer-outline"
+            },
+            {
+              "type": "tile",
+              "entity": "binary_sensor.boiler_hpcompon",
+              "grid_options": {
+                "columns": 6,
+                "rows": 1
+              },
+              "name": "WP · Kompressor",
+              "icon": "mdi:heat-pump",
+              "tap_action": {
+                "action": "none"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "icon_tap_action": {
+                "action": "none"
+              },
+              "icon_hold_action": {
+                "action": "none"
+              },
+              "icon_double_tap_action": {
+                "action": "none"
+              }
+            },
+            {
+              "type": "tile",
+              "entity": "sensor.boiler_curflowtemp",
+              "grid_options": {
+                "columns": 6,
+                "rows": 1
+              },
+              "name": "WP · Vorlauf",
+              "icon": "mdi:thermometer-water",
+              "tap_action": {
+                "action": "none"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "icon_tap_action": {
+                "action": "none"
+              },
+              "icon_hold_action": {
+                "action": "none"
+              },
+              "icon_double_tap_action": {
+                "action": "none"
+              }
+            },
+            {
+              "type": "tile",
+              "entity": "binary_sensor.boiler_heating_active",
+              "grid_options": {
+                "columns": 6,
+                "rows": 1
+              },
+              "name": "Ölkessel · Heizen",
+              "icon": "mdi:fire",
+              "tap_action": {
+                "action": "none"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "icon_tap_action": {
+                "action": "none"
+              },
+              "icon_hold_action": {
+                "action": "none"
+              },
+              "icon_double_tap_action": {
+                "action": "none"
+              }
+            },
+            {
+              "type": "tile",
+              "entity": "sensor.boiler_current_flow_temperature",
+              "grid_options": {
+                "columns": 6,
+                "rows": 1
+              },
+              "name": "Ölkessel · Vorlauf",
+              "icon": "mdi:thermometer-water",
+              "tap_action": {
+                "action": "none"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "icon_tap_action": {
+                "action": "none"
+              },
+              "icon_hold_action": {
+                "action": "none"
+              },
+              "icon_double_tap_action": {
+                "action": "none"
+              }
+            },
+            {
+              "type": "tile",
+              "entity": "sensor.boiler_outdoortemp",
+              "grid_options": {
+                "columns": 12,
+                "rows": 1
+              },
+              "name": "Außentemperatur",
+              "icon": "mdi:thermometer",
+              "tap_action": {
+                "action": "none"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "icon_tap_action": {
+                "action": "none"
+              },
+              "icon_hold_action": {
+                "action": "none"
+              },
+              "icon_double_tap_action": {
+                "action": "none"
+              }
+            },
+            {
+              "type": "markdown",
+              "content": "{% set ids = [\"binary_sensor.boiler_hpcompon\", \"sensor.boiler_curflowtemp\", \"binary_sensor.boiler_heating_active\", \"sensor.boiler_current_flow_temperature\", \"sensor.boiler_outdoortemp\"] %}\n{% set ns = namespace(present=0, missing=0, unknown=0, unavailable=0) %}\n{% for id in ids %}\n  {% if states[id] is none %}{% set ns.missing = ns.missing + 1 %}\n  {% elif states(id) == 'unknown' %}{% set ns.unknown = ns.unknown + 1 %}\n  {% elif states(id) == 'unavailable' %}{% set ns.unavailable = ns.unavailable + 1 %}\n  {% else %}{% set ns.present = ns.present + 1 %}{% endif %}\n{% endfor %}\n**Angezeigte Hauptwerte:** {% if ns.missing or ns.unknown or ns.unavailable %}Quelle prüfen.\n\n**Fehlend: {{ ns.missing }}** · **Unbekannt: {{ ns.unknown }}** · **Nicht verfügbar: {{ ns.unavailable }}** · Mit gemeldetem Wert: {{ ns.present }}.\n\n„Fehlend“ bedeutet: In Home Assistant ist kein Zustandsobjekt vorhanden. Unbekannte oder nicht verfügbare Werte sind keine bestätigten Aus-Zustände oder Nullmessungen.\n{% else %}Für alle {{ ids | length }} Werte ist ein Zustand vorhanden. Das bestätigt keine aktuelle Geräteverbindung.{% endif %}\n"
+            }
+          ]
+        },
+        {
+          "type": "grid",
+          "cards": [
+            {
+              "type": "heading",
+              "heading": "Betriebszeiten",
+              "heading_style": "title",
+              "icon": "mdi:chart-timeline-variant"
             },
             {
               "type": "history-graph",
@@ -41,40 +197,209 @@
           "cards": [
             {
               "type": "heading",
-              "heading": "Bosch Wärmepumpe",
-              "heading_style": "title"
+              "heading": "Bereiche & Diagnose",
+              "heading_style": "title",
+              "icon": "mdi:view-dashboard-outline"
             },
             {
-              "type": "entity",
-              "entity": "binary_sensor.boiler_hpcompon",
+              "type": "button",
+              "name": "Wärmepumpe",
               "icon": "mdi:heat-pump",
-              "name": "WP Kompressor"
+              "show_state": false,
+              "tap_action": {
+                "action": "navigate",
+                "navigation_path": "/dashboard-heizung/warmepumpe"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "grid_options": {
+                "columns": 6,
+                "rows": 2
+              }
             },
             {
-              "type": "entity",
+              "type": "button",
+              "name": "Ölkessel",
+              "icon": "mdi:fire",
+              "show_state": false,
+              "tap_action": {
+                "action": "navigate",
+                "navigation_path": "/dashboard-heizung/kessel-esp"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "grid_options": {
+                "columns": 6,
+                "rows": 2
+              }
+            },
+            {
+              "type": "button",
+              "name": "Speicher & UVR",
+              "icon": "mdi:water-thermometer",
+              "show_state": false,
+              "tap_action": {
+                "action": "navigate",
+                "navigation_path": "/dashboard-heizung/elco-kessel"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "grid_options": {
+                "columns": 6,
+                "rows": 2
+              }
+            },
+            {
+              "type": "button",
+              "name": "Geräte & Diagnose",
+              "icon": "mdi:heart-pulse",
+              "show_state": false,
+              "tap_action": {
+                "action": "navigate",
+                "navigation_path": "/dashboard-heizung/mqtt-diagnose"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "grid_options": {
+                "columns": 6,
+                "rows": 2
+              }
+            },
+            {
+              "type": "button",
+              "name": "Alle MQTT-Geräte",
+              "icon": "mdi:lan-connect",
+              "show_state": false,
+              "tap_action": {
+                "action": "navigate",
+                "navigation_path": "/dashboard-mqtt-geraete/uebersicht"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "grid_options": {
+                "columns": 12,
+                "rows": 2
+              }
+            }
+          ]
+        },
+        {
+          "type": "grid",
+          "cards": [
+            {
+              "type": "heading",
+              "heading": "Wärmepumpe · Messwerte & Sollwert",
+              "heading_style": "title",
+              "icon": "mdi:heat-pump"
+            },
+            {
+              "type": "tile",
               "entity": "sensor.boiler_hpcompspd",
+              "grid_options": {
+                "columns": 12,
+                "rows": 1
+              },
+              "name": "Kompressor-Geschw.",
               "icon": "mdi:heat-wave",
-              "name": "Kompressor-Geschw."
+              "tap_action": {
+                "action": "none"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "icon_tap_action": {
+                "action": "none"
+              },
+              "icon_hold_action": {
+                "action": "none"
+              },
+              "icon_double_tap_action": {
+                "action": "none"
+              }
+            },
+            {
+              "type": "tile",
+              "entity": "sensor.boiler_hpbrinein",
+              "grid_options": {
+                "columns": 6,
+                "rows": 1
+              },
+              "name": "Sole Ein",
+              "icon": "mdi:thermometer-water",
+              "tap_action": {
+                "action": "none"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "icon_tap_action": {
+                "action": "none"
+              },
+              "icon_hold_action": {
+                "action": "none"
+              },
+              "icon_double_tap_action": {
+                "action": "none"
+              }
+            },
+            {
+              "type": "tile",
+              "entity": "sensor.boiler_hpbrineout",
+              "grid_options": {
+                "columns": 6,
+                "rows": 1
+              },
+              "name": "Sole Aus",
+              "icon": "mdi:thermometer-water",
+              "tap_action": {
+                "action": "none"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "icon_tap_action": {
+                "action": "none"
+              },
+              "icon_hold_action": {
+                "action": "none"
+              },
+              "icon_double_tap_action": {
+                "action": "none"
+              }
             },
             {
               "type": "entity",
               "entity": "number.boiler_selflowtemp",
               "name": "Sollwert Vorlauftemperatur"
-            },
-            {
-              "type": "entity",
-              "entity": "sensor.boiler_curflowtemp",
-              "name": "Aktuelle Vorlauftemperatur"
-            },
-            {
-              "type": "entity",
-              "entity": "sensor.boiler_hpbrinein",
-              "name": "Sole Ein"
-            },
-            {
-              "type": "entity",
-              "entity": "sensor.boiler_hpbrineout",
-              "name": "Sole Aus"
             },
             {
               "type": "history-graph",
@@ -85,10 +410,6 @@
               ],
               "title": "WP Kompressor Status (48h)",
               "hours_to_show": 48
-            },
-            {
-              "type": "tile",
-              "entity": "sensor.boiler_outdoortemp"
             }
           ]
         },
@@ -97,13 +418,13 @@
           "cards": [
             {
               "type": "heading",
+              "heading": "Speicher & Heizkreis",
               "heading_style": "title",
-              "heading": "Heizung Allgemein"
+              "icon": "mdi:water-thermometer"
             },
             {
               "type": "markdown",
-              "title": "UVR-Daten derzeit nicht vorhanden",
-              "content": "Die UVR-Entitäten `sensor.node_1_*` sind derzeit nicht in Home Assistant registriert. Deshalb bleiben die zugehörigen Karten ohne Werte. [Details](/dashboard-heizung/mqtt-diagnose)"
+              "content": "{% set ids = [\"sensor.node_1_input_1\", \"sensor.node_1_input_2\", \"sensor.node_1_input_3\", \"sensor.node_1_input_4\", \"sensor.node_1_input_5\", \"sensor.node_1_input_6\", \"sensor.node_1_output_13\", \"sensor.node_1_output_14\", \"sensor.node_1_output_15\", \"sensor.node_1_output_16\"] %}\n{% set ns = namespace(present=0, missing=0, unknown=0, unavailable=0) %}\n{% for id in ids %}\n  {% if states[id] is none %}{% set ns.missing = ns.missing + 1 %}\n  {% elif states(id) == 'unknown' %}{% set ns.unknown = ns.unknown + 1 %}\n  {% elif states(id) == 'unavailable' %}{% set ns.unavailable = ns.unavailable + 1 %}\n  {% else %}{% set ns.present = ns.present + 1 %}{% endif %}\n{% endfor %}\n**UVR16X2:** {% if ns.missing or ns.unknown or ns.unavailable %}Quelle prüfen.\n\n**Fehlend: {{ ns.missing }}** · **Unbekannt: {{ ns.unknown }}** · **Nicht verfügbar: {{ ns.unavailable }}** · Mit gemeldetem Wert: {{ ns.present }}.\n\n„Fehlend“ bedeutet: In Home Assistant ist kein Zustandsobjekt vorhanden. Unbekannte oder nicht verfügbare Werte sind keine bestätigten Aus-Zustände oder Nullmessungen.\n{% else %}Für alle {{ ids | length }} Werte ist ein Zustand vorhanden. Das bestätigt keine aktuelle Geräteverbindung.{% endif %}\n\n[Quellen und Einzelwerte ansehen](/dashboard-heizung/mqtt-diagnose)"
             },
             {
               "graph": "line",
@@ -121,6 +442,17 @@
                 }
               ],
               "title": "Speicher Temps"
+            }
+          ]
+        },
+        {
+          "type": "grid",
+          "cards": [
+            {
+              "type": "heading",
+              "heading": "Ölkessel · Verlauf",
+              "heading_style": "title",
+              "icon": "mdi:chart-line"
             },
             {
               "type": "history-graph",
@@ -144,235 +476,362 @@
             }
           ]
         }
-      ]
+      ],
+      "path": "main"
     },
     {
       "title": "Wärmepumpe",
-      "path": "warmepumpe",
-      "icon": "mdi:water-boiler",
-      "cards": [
-        {
-          "type": "entity",
-          "entity": "select.thermostat_hc1_mode",
-          "name": "Thermostat HK1 Modus"
-        },
-        {
-          "type": "entity",
-          "entity": "binary_sensor.boiler_hpcompon",
-          "icon": "mdi:heat-pump",
-          "name": "WP Kompressor"
-        },
-        {
-          "type": "history-graph",
-          "entities": [
-            {
-              "entity": "binary_sensor.boiler_hpcompon"
-            }
-          ],
-          "title": "WP Kompressor Status (48h)",
-          "hours_to_show": 48
-        },
-        {
-          "type": "entity",
-          "entity": "sensor.boiler_hpcompspd",
-          "icon": "mdi:heat-wave",
-          "name": "Kompressor-Geschw."
-        },
-        {
-          "type": "entity",
-          "entity": "number.boiler_selflowtemp",
-          "name": "Sollwert Vorlauftemperatur"
-        },
-        {
-          "type": "entity",
-          "entity": "sensor.boiler_curflowtemp",
-          "name": "Aktuelle Vorlauftemperatur"
-        },
-        {
-          "type": "entity",
-          "entity": "sensor.boiler_rettemp",
-          "name": "Rücklauftemperatur"
-        },
-        {
-          "type": "entity",
-          "entity": "sensor.boiler_hptc1",
-          "name": "Kältemittel Vorlauf (TC1)"
-        },
-        {
-          "type": "entity",
-          "entity": "sensor.boiler_hptc0",
-          "name": "Kältemittel Rücklauf (TC0)"
-        },
-        {
-          "type": "entity",
-          "entity": "sensor.boiler_totalcompstarts",
-          "name": "Kompressor Starts gesamt",
-          "state_color": false
-        },
-        {
-          "type": "gauge",
-          "entity": "number.boiler_primepumpmod",
-          "name": "Modulation Hauptpumpe"
-        },
-        {
-          "type": "entities",
-          "entities": [
-            {
-              "entity": "sensor.boiler_lastcode"
-            }
-          ]
-        }
-      ]
-    },
-    {
-      "icon": "mdi:gas-burner",
-      "title": "Kessel_UVR16X2",
-      "path": "elco-kessel",
-      "cards": [
-        {
-          "type": "markdown",
-          "title": "UVR-Daten derzeit nicht vorhanden",
-          "content": "Die UVR-Entitäten `sensor.node_1_*` sind derzeit nicht in Home Assistant registriert. Deshalb bleiben die zugehörigen Karten ohne Werte. [Details](/dashboard-heizung/mqtt-diagnose)"
-        },
-        {
-          "type": "grid",
-          "cards": [
-            {
-              "type": "tile",
-              "entity": "binary_sensor.boiler_heating_active"
-            },
-            {
-              "type": "history-graph",
-              "entities": [
-                {
-                  "entity": "binary_sensor.boiler_heating_active"
-                }
-              ],
-              "title": "ON/OFF (1 Hours)",
-              "hours_to_show": 1
-            },
-            {
-              "type": "history-graph",
-              "entities": [
-                {
-                  "entity": "binary_sensor.boiler_heating_active"
-                }
-              ],
-              "title": "ON/OFF (6 Hours)",
-              "hours_to_show": 6
-            }
-          ]
-        },
-        {
-          "type": "entities",
-          "entities": [
-            {
-              "entity": "sensor.node_1_input_4",
-              "name": "Speicher Oben"
-            },
-            {
-              "entity": "sensor.node_1_input_1",
-              "name": "Speicher Mitte 3"
-            },
-            {
-              "entity": "sensor.node_1_input_2",
-              "name": "Speicher Mitte 2"
-            },
-            {
-              "entity": "sensor.node_1_input_3",
-              "name": "Speicher Mitte 1"
-            },
-            {
-              "entity": "sensor.node_1_input_5",
-              "name": "Speicher Unten"
-            }
-          ],
-          "title": "Speicher Temps"
-        },
-        {
-          "type": "gauge",
-          "entity": "sensor.node_1_output_16",
-          "name": "Mischer Speicher",
-          "max": 10,
-          "min": 0
-        },
-        {
-          "type": "gauge",
-          "entity": "sensor.node_1_output_13",
-          "name": "Umwälzpumpe Heizkreis",
-          "max": 100,
-          "min": 0
-        },
-        {
-          "type": "gauge",
-          "entity": "sensor.node_1_output_15",
-          "name": "Mischer Heizkreis",
-          "min": 0,
-          "max": 10
-        },
-        {
-          "type": "gauge",
-          "entity": "sensor.node_1_output_14",
-          "name": "Umwälzpumpe Speicher",
-          "max": 100,
-          "min": 0
-        },
-        {
-          "graph": "line",
-          "type": "sensor",
-          "entity": "sensor.node_1_input_6",
-          "detail": 1,
-          "name": "Heizkreis VL"
-        },
-        {
-          "chart_type": "line",
-          "period": "5minute",
-          "type": "statistics-graph",
-          "entities": [
-            "sensor.node_1_output_16"
-          ],
-          "stat_types": [
-            "mean"
-          ],
-          "days_to_show": 1,
-          "hide_legend": true,
-          "logarithmic_scale": false,
-          "title": "Puffer Mischer"
-        },
-        {
-          "chart_type": "bar",
-          "period": "5minute",
-          "type": "statistics-graph",
-          "entities": [
-            "sensor.node_1_output_14"
-          ],
-          "stat_types": [
-            "mean"
-          ],
-          "days_to_show": 1,
-          "hide_legend": true,
-          "logarithmic_scale": false,
-          "title": "Puffer Umwälzpumpe"
-        }
-      ],
-      "badges": [],
-      "type": "masonry"
-    },
-    {
       "type": "sections",
-      "max_columns": 4,
-      "path": "kessel-esp",
+      "max_columns": 3,
+      "dense_section_placement": false,
+      "icon": "mdi:heat-pump",
       "sections": [
         {
           "type": "grid",
           "cards": [
             {
               "type": "heading",
-              "heading": "New section"
+              "heading": "Betrieb & Temperaturen",
+              "heading_style": "title",
+              "icon": "mdi:heat-pump"
             },
             {
               "type": "tile",
-              "entity": "binary_sensor.boiler_heating_active"
+              "entity": "binary_sensor.boiler_hpcompon",
+              "grid_options": {
+                "columns": 6,
+                "rows": 1
+              },
+              "name": "Kompressor",
+              "icon": "mdi:heat-pump",
+              "tap_action": {
+                "action": "none"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "icon_tap_action": {
+                "action": "none"
+              },
+              "icon_hold_action": {
+                "action": "none"
+              },
+              "icon_double_tap_action": {
+                "action": "none"
+              }
+            },
+            {
+              "type": "tile",
+              "entity": "sensor.boiler_hpcompspd",
+              "grid_options": {
+                "columns": 6,
+                "rows": 1
+              },
+              "name": "Kompressor-Geschw.",
+              "icon": "mdi:heat-wave",
+              "tap_action": {
+                "action": "none"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "icon_tap_action": {
+                "action": "none"
+              },
+              "icon_hold_action": {
+                "action": "none"
+              },
+              "icon_double_tap_action": {
+                "action": "none"
+              }
+            },
+            {
+              "type": "tile",
+              "entity": "sensor.boiler_curflowtemp",
+              "grid_options": {
+                "columns": 6,
+                "rows": 1
+              },
+              "name": "Vorlauf",
+              "icon": "mdi:thermometer-water",
+              "tap_action": {
+                "action": "none"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "icon_tap_action": {
+                "action": "none"
+              },
+              "icon_hold_action": {
+                "action": "none"
+              },
+              "icon_double_tap_action": {
+                "action": "none"
+              }
+            },
+            {
+              "type": "tile",
+              "entity": "sensor.boiler_rettemp",
+              "grid_options": {
+                "columns": 6,
+                "rows": 1
+              },
+              "name": "Rücklauf",
+              "icon": "mdi:thermometer-water",
+              "tap_action": {
+                "action": "none"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "icon_tap_action": {
+                "action": "none"
+              },
+              "icon_hold_action": {
+                "action": "none"
+              },
+              "icon_double_tap_action": {
+                "action": "none"
+              }
+            },
+            {
+              "type": "tile",
+              "entity": "sensor.boiler_hptc1",
+              "grid_options": {
+                "columns": 12,
+                "rows": 1
+              },
+              "name": "Wärmeträger Vorlauf (TC1)",
+              "icon": "mdi:thermometer",
+              "tap_action": {
+                "action": "none"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "icon_tap_action": {
+                "action": "none"
+              },
+              "icon_hold_action": {
+                "action": "none"
+              },
+              "icon_double_tap_action": {
+                "action": "none"
+              }
+            },
+            {
+              "type": "tile",
+              "entity": "sensor.boiler_hptc0",
+              "grid_options": {
+                "columns": 12,
+                "rows": 1
+              },
+              "name": "Wärmeträger Rücklauf (TC0)",
+              "icon": "mdi:thermometer",
+              "tap_action": {
+                "action": "none"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "icon_tap_action": {
+                "action": "none"
+              },
+              "icon_hold_action": {
+                "action": "none"
+              },
+              "icon_double_tap_action": {
+                "action": "none"
+              }
+            },
+            {
+              "type": "history-graph",
+              "entities": [
+                {
+                  "entity": "binary_sensor.boiler_hpcompon"
+                }
+              ],
+              "title": "WP Kompressor Status (48h)",
+              "hours_to_show": 48
+            }
+          ]
+        },
+        {
+          "type": "grid",
+          "cards": [
+            {
+              "type": "heading",
+              "heading": "Heizkreis & Sollwerte",
+              "heading_style": "title",
+              "icon": "mdi:tune-variant"
+            },
+            {
+              "type": "entity",
+              "entity": "select.thermostat_hc1_mode",
+              "name": "Thermostat HK1 Modus"
+            },
+            {
+              "type": "entity",
+              "entity": "number.boiler_selflowtemp",
+              "name": "Sollwert Vorlauftemperatur"
+            },
+            {
+              "type": "gauge",
+              "entity": "number.boiler_primepumpmod",
+              "name": "Modulation Hauptpumpe"
+            }
+          ]
+        },
+        {
+          "type": "grid",
+          "cards": [
+            {
+              "type": "heading",
+              "heading": "Zähler, Meldungen & Geräte",
+              "heading_style": "title",
+              "icon": "mdi:counter"
+            },
+            {
+              "type": "entity",
+              "entity": "sensor.boiler_totalcompstarts",
+              "name": "Kompressor Starts gesamt",
+              "state_color": false
+            },
+            {
+              "type": "entities",
+              "entities": [
+                {
+                  "entity": "sensor.boiler_lastcode"
+                }
+              ]
+            },
+            {
+              "type": "button",
+              "name": "Überblick",
+              "icon": "mdi:home-thermometer-outline",
+              "show_state": false,
+              "tap_action": {
+                "action": "navigate",
+                "navigation_path": "/dashboard-heizung/main"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "grid_options": {
+                "columns": 6,
+                "rows": 2
+              }
+            },
+            {
+              "type": "button",
+              "name": "Diagnose",
+              "icon": "mdi:heart-pulse",
+              "show_state": false,
+              "tap_action": {
+                "action": "navigate",
+                "navigation_path": "/dashboard-heizung/mqtt-diagnose"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "grid_options": {
+                "columns": 6,
+                "rows": 2
+              }
+            },
+            {
+              "type": "button",
+              "name": "Alle MQTT-Geräte",
+              "icon": "mdi:lan-connect",
+              "show_state": false,
+              "tap_action": {
+                "action": "navigate",
+                "navigation_path": "/dashboard-mqtt-geraete/uebersicht"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "grid_options": {
+                "columns": 12,
+                "rows": 2
+              }
+            }
+          ]
+        }
+      ],
+      "path": "warmepumpe"
+    },
+    {
+      "title": "Kessel & UVR16X2",
+      "type": "sections",
+      "max_columns": 3,
+      "dense_section_placement": false,
+      "icon": "mdi:water-thermometer",
+      "sections": [
+        {
+          "type": "grid",
+          "cards": [
+            {
+              "type": "heading",
+              "heading": "Kesselbetrieb",
+              "heading_style": "title",
+              "icon": "mdi:fire"
+            },
+            {
+              "type": "tile",
+              "entity": "binary_sensor.boiler_heating_active",
+              "grid_options": {
+                "columns": 12,
+                "rows": 1
+              },
+              "name": "Ölkessel · Heizen aktiv",
+              "icon": "mdi:fire",
+              "tap_action": {
+                "action": "none"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "icon_tap_action": {
+                "action": "none"
+              },
+              "icon_hold_action": {
+                "action": "none"
+              },
+              "icon_double_tap_action": {
+                "action": "none"
+              }
             },
             {
               "type": "history-graph",
@@ -395,207 +854,851 @@
               "hours_to_show": 6
             }
           ]
+        },
+        {
+          "type": "grid",
+          "cards": [
+            {
+              "type": "heading",
+              "heading": "Speicher & Heizkreis",
+              "heading_style": "title",
+              "icon": "mdi:water-thermometer"
+            },
+            {
+              "type": "markdown",
+              "content": "{% set ids = [\"sensor.node_1_input_1\", \"sensor.node_1_input_2\", \"sensor.node_1_input_3\", \"sensor.node_1_input_4\", \"sensor.node_1_input_5\", \"sensor.node_1_input_6\", \"sensor.node_1_output_13\", \"sensor.node_1_output_14\", \"sensor.node_1_output_15\", \"sensor.node_1_output_16\"] %}\n{% set ns = namespace(present=0, missing=0, unknown=0, unavailable=0) %}\n{% for id in ids %}\n  {% if states[id] is none %}{% set ns.missing = ns.missing + 1 %}\n  {% elif states(id) == 'unknown' %}{% set ns.unknown = ns.unknown + 1 %}\n  {% elif states(id) == 'unavailable' %}{% set ns.unavailable = ns.unavailable + 1 %}\n  {% else %}{% set ns.present = ns.present + 1 %}{% endif %}\n{% endfor %}\n**UVR16X2:** {% if ns.missing or ns.unknown or ns.unavailable %}Quelle prüfen.\n\n**Fehlend: {{ ns.missing }}** · **Unbekannt: {{ ns.unknown }}** · **Nicht verfügbar: {{ ns.unavailable }}** · Mit gemeldetem Wert: {{ ns.present }}.\n\n„Fehlend“ bedeutet: In Home Assistant ist kein Zustandsobjekt vorhanden. Unbekannte oder nicht verfügbare Werte sind keine bestätigten Aus-Zustände oder Nullmessungen.\n{% else %}Für alle {{ ids | length }} Werte ist ein Zustand vorhanden. Das bestätigt keine aktuelle Geräteverbindung.{% endif %}\n\n[Quellen und Einzelwerte ansehen](/dashboard-heizung/mqtt-diagnose)"
+            },
+            {
+              "type": "entities",
+              "entities": [
+                {
+                  "entity": "sensor.node_1_input_4",
+                  "name": "Speicher Oben"
+                },
+                {
+                  "entity": "sensor.node_1_input_1",
+                  "name": "Speicher Mitte 3"
+                },
+                {
+                  "entity": "sensor.node_1_input_2",
+                  "name": "Speicher Mitte 2"
+                },
+                {
+                  "entity": "sensor.node_1_input_3",
+                  "name": "Speicher Mitte 1"
+                },
+                {
+                  "entity": "sensor.node_1_input_5",
+                  "name": "Speicher Unten"
+                }
+              ],
+              "title": "Speicher Temps"
+            },
+            {
+              "graph": "line",
+              "type": "sensor",
+              "entity": "sensor.node_1_input_6",
+              "detail": 1,
+              "name": "Heizkreis VL"
+            }
+          ]
+        },
+        {
+          "type": "grid",
+          "cards": [
+            {
+              "type": "heading",
+              "heading": "Pumpen & Mischer",
+              "heading_style": "title",
+              "icon": "mdi:pump"
+            },
+            {
+              "type": "gauge",
+              "entity": "sensor.node_1_output_16",
+              "name": "Mischer Speicher",
+              "max": 10,
+              "min": 0
+            },
+            {
+              "type": "gauge",
+              "entity": "sensor.node_1_output_13",
+              "name": "Umwälzpumpe Heizkreis",
+              "max": 100,
+              "min": 0
+            },
+            {
+              "type": "gauge",
+              "entity": "sensor.node_1_output_15",
+              "name": "Mischer Heizkreis",
+              "min": 0,
+              "max": 10
+            },
+            {
+              "type": "gauge",
+              "entity": "sensor.node_1_output_14",
+              "name": "Umwälzpumpe Speicher",
+              "max": 100,
+              "min": 0
+            }
+          ]
+        },
+        {
+          "type": "grid",
+          "cards": [
+            {
+              "type": "heading",
+              "heading": "UVR · Tagesverlauf",
+              "heading_style": "title",
+              "icon": "mdi:chart-line"
+            },
+            {
+              "chart_type": "line",
+              "period": "5minute",
+              "type": "statistics-graph",
+              "entities": [
+                "sensor.node_1_output_16"
+              ],
+              "stat_types": [
+                "mean"
+              ],
+              "days_to_show": 1,
+              "hide_legend": true,
+              "logarithmic_scale": false,
+              "title": "Puffer Mischer"
+            },
+            {
+              "chart_type": "bar",
+              "period": "5minute",
+              "type": "statistics-graph",
+              "entities": [
+                "sensor.node_1_output_14"
+              ],
+              "stat_types": [
+                "mean"
+              ],
+              "days_to_show": 1,
+              "hide_legend": true,
+              "logarithmic_scale": false,
+              "title": "Puffer Umwälzpumpe"
+            }
+          ]
+        },
+        {
+          "type": "grid",
+          "cards": [
+            {
+              "type": "heading",
+              "heading": "Bereiche & Datenquellen",
+              "heading_style": "title",
+              "icon": "mdi:lan-connect"
+            },
+            {
+              "type": "button",
+              "name": "Überblick",
+              "icon": "mdi:home-thermometer-outline",
+              "show_state": false,
+              "tap_action": {
+                "action": "navigate",
+                "navigation_path": "/dashboard-heizung/main"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "grid_options": {
+                "columns": 6,
+                "rows": 2
+              }
+            },
+            {
+              "type": "button",
+              "name": "Ölkessel · EMS",
+              "icon": "mdi:fire",
+              "show_state": false,
+              "tap_action": {
+                "action": "navigate",
+                "navigation_path": "/dashboard-heizung/kessel-esp"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "grid_options": {
+                "columns": 6,
+                "rows": 2
+              }
+            },
+            {
+              "type": "button",
+              "name": "UVR-Quellen prüfen",
+              "icon": "mdi:heart-pulse",
+              "show_state": false,
+              "tap_action": {
+                "action": "navigate",
+                "navigation_path": "/dashboard-heizung/mqtt-diagnose"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "grid_options": {
+                "columns": 6,
+                "rows": 2
+              }
+            },
+            {
+              "type": "button",
+              "name": "Alle MQTT-Geräte",
+              "icon": "mdi:lan-connect",
+              "show_state": false,
+              "tap_action": {
+                "action": "navigate",
+                "navigation_path": "/dashboard-mqtt-geraete/uebersicht"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "grid_options": {
+                "columns": 6,
+                "rows": 2
+              }
+            }
+          ]
         }
       ],
-      "icon": "mdi:water-boiler",
-      "cards": []
+      "path": "elco-kessel"
+    },
+    {
+      "title": "Ölkessel · EMS",
+      "type": "sections",
+      "max_columns": 3,
+      "dense_section_placement": false,
+      "icon": "mdi:fire",
+      "sections": [
+        {
+          "type": "grid",
+          "cards": [
+            {
+              "type": "heading",
+              "heading": "Betrieb & Temperaturen",
+              "heading_style": "title",
+              "icon": "mdi:fire"
+            },
+            {
+              "type": "tile",
+              "entity": "binary_sensor.boiler_heating_active",
+              "grid_options": {
+                "columns": 12,
+                "rows": 1
+              },
+              "name": "Heizen aktiv",
+              "icon": "mdi:fire",
+              "tap_action": {
+                "action": "none"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "icon_tap_action": {
+                "action": "none"
+              },
+              "icon_hold_action": {
+                "action": "none"
+              },
+              "icon_double_tap_action": {
+                "action": "none"
+              }
+            },
+            {
+              "type": "tile",
+              "entity": "sensor.boiler_current_flow_temperature",
+              "grid_options": {
+                "columns": 6,
+                "rows": 1
+              },
+              "name": "Vorlauf",
+              "icon": "mdi:thermometer-water",
+              "tap_action": {
+                "action": "none"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "icon_tap_action": {
+                "action": "none"
+              },
+              "icon_hold_action": {
+                "action": "none"
+              },
+              "icon_double_tap_action": {
+                "action": "none"
+              }
+            },
+            {
+              "type": "tile",
+              "entity": "sensor.boiler_return_temperature",
+              "grid_options": {
+                "columns": 6,
+                "rows": 1
+              },
+              "name": "Rücklauf",
+              "icon": "mdi:thermometer-water",
+              "tap_action": {
+                "action": "none"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "icon_tap_action": {
+                "action": "none"
+              },
+              "icon_hold_action": {
+                "action": "none"
+              },
+              "icon_double_tap_action": {
+                "action": "none"
+              }
+            },
+            {
+              "type": "tile",
+              "entity": "sensor.boiler_exhaust_temperature",
+              "grid_options": {
+                "columns": 12,
+                "rows": 1
+              },
+              "name": "Abgastemperatur",
+              "icon": "mdi:thermometer",
+              "tap_action": {
+                "action": "none"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "icon_tap_action": {
+                "action": "none"
+              },
+              "icon_hold_action": {
+                "action": "none"
+              },
+              "icon_double_tap_action": {
+                "action": "none"
+              }
+            }
+          ]
+        },
+        {
+          "type": "grid",
+          "cards": [
+            {
+              "type": "heading",
+              "heading": "Betriebsverlauf",
+              "heading_style": "title",
+              "icon": "mdi:chart-timeline-variant"
+            },
+            {
+              "type": "history-graph",
+              "entities": [
+                {
+                  "entity": "binary_sensor.boiler_heating_active"
+                }
+              ],
+              "title": "ON/OFF (1 Hours)",
+              "hours_to_show": 1
+            },
+            {
+              "type": "history-graph",
+              "entities": [
+                {
+                  "entity": "binary_sensor.boiler_heating_active"
+                }
+              ],
+              "title": "ON/OFF (6 Hours)",
+              "hours_to_show": 6
+            }
+          ]
+        },
+        {
+          "type": "grid",
+          "cards": [
+            {
+              "type": "heading",
+              "heading": "Zähler, Meldungen & Geräte",
+              "heading_style": "title",
+              "icon": "mdi:counter"
+            },
+            {
+              "type": "tile",
+              "entity": "sensor.boiler_burner_starts",
+              "grid_options": {
+                "columns": 12,
+                "rows": 1
+              },
+              "name": "Brennerstarts",
+              "icon": "mdi:counter",
+              "tap_action": {
+                "action": "none"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "icon_tap_action": {
+                "action": "none"
+              },
+              "icon_hold_action": {
+                "action": "none"
+              },
+              "icon_double_tap_action": {
+                "action": "none"
+              }
+            },
+            {
+              "type": "tile",
+              "entity": "sensor.boiler_last_error_code",
+              "grid_options": {
+                "columns": 12,
+                "rows": 1
+              },
+              "name": "Letzter Fehlercode",
+              "icon": "mdi:message-alert-outline",
+              "tap_action": {
+                "action": "none"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "icon_tap_action": {
+                "action": "none"
+              },
+              "icon_hold_action": {
+                "action": "none"
+              },
+              "icon_double_tap_action": {
+                "action": "none"
+              }
+            },
+            {
+              "type": "tile",
+              "entity": "sensor.boiler_maintenance_message",
+              "grid_options": {
+                "columns": 12,
+                "rows": 1
+              },
+              "name": "Wartungsmeldung",
+              "icon": "mdi:wrench-outline",
+              "tap_action": {
+                "action": "none"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "icon_tap_action": {
+                "action": "none"
+              },
+              "icon_hold_action": {
+                "action": "none"
+              },
+              "icon_double_tap_action": {
+                "action": "none"
+              }
+            },
+            {
+              "type": "button",
+              "name": "Überblick",
+              "icon": "mdi:home-thermometer-outline",
+              "show_state": false,
+              "tap_action": {
+                "action": "navigate",
+                "navigation_path": "/dashboard-heizung/main"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "grid_options": {
+                "columns": 6,
+                "rows": 2
+              }
+            },
+            {
+              "type": "button",
+              "name": "Diagnose",
+              "icon": "mdi:heart-pulse",
+              "show_state": false,
+              "tap_action": {
+                "action": "navigate",
+                "navigation_path": "/dashboard-heizung/mqtt-diagnose"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "grid_options": {
+                "columns": 6,
+                "rows": 2
+              }
+            },
+            {
+              "type": "button",
+              "name": "Alle MQTT-Geräte",
+              "icon": "mdi:lan-connect",
+              "show_state": false,
+              "tap_action": {
+                "action": "navigate",
+                "navigation_path": "/dashboard-mqtt-geraete/uebersicht"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "grid_options": {
+                "columns": 12,
+                "rows": 2
+              }
+            }
+          ]
+        }
+      ],
+      "path": "kessel-esp"
     },
     {
       "title": "Geräte & Diagnose",
-      "path": "mqtt-diagnose",
+      "type": "sections",
+      "max_columns": 3,
+      "dense_section_placement": false,
       "icon": "mdi:heart-pulse",
-      "cards": [
+      "sections": [
         {
-          "type": "markdown",
-          "title": "Heizung – Datenempfang",
-          "content": "Wärmepumpe und Ölkessel senden MQTT-Daten. Nicht unterstützte oder nicht gelieferte Werte bleiben sichtbar als unbekannt bzw. nicht verfügbar.\n\n[Alle MQTT-Geräte und Werte](/dashboard-mqtt-geraete/uebersicht)"
-        },
-        {
-          "type": "history-graph",
-          "title": "Betriebszeiten – letzte 48 Stunden",
-          "hours_to_show": 48,
-          "entities": [
+          "type": "grid",
+          "cards": [
             {
-              "entity": "binary_sensor.boiler_hpcompon",
-              "name": "Wärmepumpe · Kompressor"
+              "type": "heading",
+              "heading": "Datenquellen & Betriebszeiten",
+              "heading_style": "title",
+              "icon": "mdi:chart-timeline-variant"
             },
             {
-              "entity": "binary_sensor.boiler_heating_active",
-              "name": "Ölkessel · Heizen aktiv"
-            }
-          ]
-        },
-        {
-          "type": "entities",
-          "title": "Wärmepumpe",
-          "show_header_toggle": false,
-          "entities": [
+              "type": "markdown",
+              "content": "Wärmepumpe und Ölkessel verwenden getrennte MQTT-Quellen. Diese Ansicht zeigt die in Home Assistant gemeldeten Werte. Ein vorhandener Wert beweist keine aktuelle Geräteverbindung. Fehlende, unbekannte und nicht verfügbare Quellen bleiben als solche erkennbar.\n\n[Alle MQTT-Geräte und Werte](/dashboard-mqtt-geraete/uebersicht)"
+            },
             {
-              "entity": "binary_sensor.system_status",
+              "type": "history-graph",
+              "title": "Betriebszeiten – letzte 48 Stunden",
+              "hours_to_show": 48,
+              "entities": [
+                {
+                  "entity": "binary_sensor.boiler_hpcompon",
+                  "name": "Wärmepumpe · Kompressor"
+                },
+                {
+                  "entity": "binary_sensor.boiler_heating_active",
+                  "name": "Ölkessel · Heizen aktiv"
+                }
+              ]
+            },
+            {
+              "type": "button",
+              "name": "Heizungsüberblick",
+              "icon": "mdi:home-thermometer-outline",
+              "show_state": false,
               "tap_action": {
-                "action": "more-info"
+                "action": "navigate",
+                "navigation_path": "/dashboard-heizung/main"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "grid_options": {
+                "columns": 6,
+                "rows": 2
               }
             },
             {
-              "entity": "sensor.system_bus_status",
+              "type": "button",
+              "name": "Alle MQTT-Geräte",
+              "icon": "mdi:lan-connect",
+              "show_state": false,
               "tap_action": {
-                "action": "more-info"
-              }
-            },
-            {
-              "entity": "sensor.system_uptime",
-              "tap_action": {
-                "action": "more-info"
-              }
-            },
-            {
-              "entity": "binary_sensor.boiler_hpcompon",
-              "tap_action": {
-                "action": "more-info"
-              }
-            },
-            {
-              "entity": "sensor.boiler_outdoortemp",
-              "tap_action": {
-                "action": "more-info"
-              }
-            },
-            {
-              "entity": "sensor.boiler_curflowtemp",
-              "tap_action": {
-                "action": "more-info"
-              }
-            },
-            {
-              "entity": "sensor.boiler_rettemp",
-              "tap_action": {
-                "action": "more-info"
-              }
-            },
-            {
-              "entity": "sensor.boiler_hppower",
-              "tap_action": {
-                "action": "more-info"
-              }
-            },
-            {
-              "entity": "sensor.boiler_nrgconstotal",
-              "tap_action": {
-                "action": "more-info"
-              }
-            },
-            {
-              "entity": "sensor.boiler_nrgsupptotal",
-              "tap_action": {
-                "action": "more-info"
-              }
-            },
-            {
-              "entity": "sensor.boiler_lastcode",
-              "tap_action": {
-                "action": "more-info"
+                "action": "navigate",
+                "navigation_path": "/dashboard-mqtt-geraete/uebersicht"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "grid_options": {
+                "columns": 6,
+                "rows": 2
               }
             }
           ]
         },
         {
-          "type": "entities",
-          "title": "Ölkessel",
-          "show_header_toggle": false,
-          "entities": [
+          "type": "grid",
+          "cards": [
             {
-              "entity": "binary_sensor.boiler_heating_active",
-              "tap_action": {
-                "action": "more-info"
-              }
+              "type": "heading",
+              "heading": "Wärmepumpe",
+              "heading_style": "title",
+              "icon": "mdi:heat-pump"
             },
             {
-              "entity": "sensor.boiler_current_flow_temperature",
-              "tap_action": {
-                "action": "more-info"
-              }
-            },
-            {
-              "entity": "sensor.boiler_return_temperature",
-              "tap_action": {
-                "action": "more-info"
-              }
-            },
-            {
-              "entity": "sensor.boiler_exhaust_temperature",
-              "tap_action": {
-                "action": "more-info"
-              }
-            },
-            {
-              "entity": "sensor.boiler_burner_starts",
-              "tap_action": {
-                "action": "more-info"
-              }
-            },
-            {
-              "entity": "sensor.boiler_total_energy",
-              "tap_action": {
-                "action": "more-info"
-              }
-            },
-            {
-              "entity": "sensor.boiler_last_error_code",
-              "tap_action": {
-                "action": "more-info"
-              }
-            },
-            {
-              "entity": "sensor.boiler_maintenance_message",
-              "tap_action": {
-                "action": "more-info"
-              }
+              "type": "entities",
+              "title": "Wärmepumpe",
+              "show_header_toggle": false,
+              "entities": [
+                {
+                  "entity": "binary_sensor.system_status",
+                  "tap_action": {
+                    "action": "more-info"
+                  }
+                },
+                {
+                  "entity": "sensor.system_bus_status",
+                  "tap_action": {
+                    "action": "more-info"
+                  }
+                },
+                {
+                  "entity": "sensor.system_uptime",
+                  "tap_action": {
+                    "action": "more-info"
+                  }
+                },
+                {
+                  "entity": "binary_sensor.boiler_hpcompon",
+                  "tap_action": {
+                    "action": "more-info"
+                  }
+                },
+                {
+                  "entity": "sensor.boiler_outdoortemp",
+                  "tap_action": {
+                    "action": "more-info"
+                  }
+                },
+                {
+                  "entity": "sensor.boiler_curflowtemp",
+                  "tap_action": {
+                    "action": "more-info"
+                  }
+                },
+                {
+                  "entity": "sensor.boiler_rettemp",
+                  "tap_action": {
+                    "action": "more-info"
+                  }
+                },
+                {
+                  "entity": "sensor.boiler_hppower",
+                  "tap_action": {
+                    "action": "more-info"
+                  }
+                },
+                {
+                  "entity": "sensor.boiler_nrgconstotal",
+                  "tap_action": {
+                    "action": "more-info"
+                  }
+                },
+                {
+                  "entity": "sensor.boiler_nrgsupptotal",
+                  "tap_action": {
+                    "action": "more-info"
+                  }
+                },
+                {
+                  "entity": "sensor.boiler_lastcode",
+                  "tap_action": {
+                    "action": "more-info"
+                  }
+                }
+              ]
             }
           ]
         },
         {
-          "type": "entities",
-          "title": "Thermostate",
-          "show_header_toggle": false,
-          "entities": [
+          "type": "grid",
+          "cards": [
             {
-              "entity": "sensor.thermostat_hc1_targetflowtemp",
-              "tap_action": {
-                "action": "more-info"
-              }
+              "type": "heading",
+              "heading": "Ölkessel",
+              "heading_style": "title",
+              "icon": "mdi:fire"
             },
             {
-              "entity": "sensor.thermostat_hc1_modetype",
-              "tap_action": {
-                "action": "more-info"
-              }
-            },
-            {
-              "entity": "sensor.thermostat_hc1_hpoperatingstate",
-              "tap_action": {
-                "action": "more-info"
-              }
-            },
-            {
-              "entity": "sensor.thermostat_dampedoutdoortemp",
-              "tap_action": {
-                "action": "more-info"
-              }
-            },
-            {
-              "entity": "sensor.thermostat_damped_outdoor_temperature",
-              "tap_action": {
-                "action": "more-info"
-              }
+              "type": "entities",
+              "title": "Ölkessel",
+              "show_header_toggle": false,
+              "entities": [
+                {
+                  "entity": "binary_sensor.boiler_heating_active",
+                  "tap_action": {
+                    "action": "more-info"
+                  }
+                },
+                {
+                  "entity": "sensor.boiler_current_flow_temperature",
+                  "tap_action": {
+                    "action": "more-info"
+                  }
+                },
+                {
+                  "entity": "sensor.boiler_return_temperature",
+                  "tap_action": {
+                    "action": "more-info"
+                  }
+                },
+                {
+                  "entity": "sensor.boiler_exhaust_temperature",
+                  "tap_action": {
+                    "action": "more-info"
+                  }
+                },
+                {
+                  "entity": "sensor.boiler_burner_starts",
+                  "tap_action": {
+                    "action": "more-info"
+                  }
+                },
+                {
+                  "entity": "sensor.boiler_total_energy",
+                  "tap_action": {
+                    "action": "more-info"
+                  }
+                },
+                {
+                  "entity": "sensor.boiler_last_error_code",
+                  "tap_action": {
+                    "action": "more-info"
+                  }
+                },
+                {
+                  "entity": "sensor.boiler_maintenance_message",
+                  "tap_action": {
+                    "action": "more-info"
+                  }
+                }
+              ]
             }
           ]
         },
         {
-          "type": "markdown",
-          "title": "UVR16X2 – Datenquelle fehlt",
-          "content": "Die vorhandenen Karten verweisen auf sechs Eingänge und vier Ausgänge (`sensor.node_1_*`), die derzeit nicht registriert sind. Für diese Werte muss zuerst die Datenquelle wieder angebunden werden; Werte anderer Geräte werden nicht als Ersatz verwendet."
+          "type": "grid",
+          "cards": [
+            {
+              "type": "heading",
+              "heading": "Thermostate",
+              "heading_style": "title",
+              "icon": "mdi:thermostat"
+            },
+            {
+              "type": "entities",
+              "title": "Thermostate",
+              "show_header_toggle": false,
+              "entities": [
+                {
+                  "entity": "sensor.thermostat_hc1_targetflowtemp",
+                  "tap_action": {
+                    "action": "more-info"
+                  }
+                },
+                {
+                  "entity": "sensor.thermostat_hc1_modetype",
+                  "tap_action": {
+                    "action": "more-info"
+                  }
+                },
+                {
+                  "entity": "sensor.thermostat_hc1_hpoperatingstate",
+                  "tap_action": {
+                    "action": "more-info"
+                  }
+                },
+                {
+                  "entity": "sensor.thermostat_dampedoutdoortemp",
+                  "tap_action": {
+                    "action": "more-info"
+                  }
+                },
+                {
+                  "entity": "sensor.thermostat_damped_outdoor_temperature",
+                  "tap_action": {
+                    "action": "more-info"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "grid",
+          "cards": [
+            {
+              "type": "heading",
+              "heading": "UVR16X2 · Datenquelle",
+              "heading_style": "title",
+              "icon": "mdi:water-thermometer"
+            },
+            {
+              "type": "markdown",
+              "content": "{% set ids = [\"sensor.node_1_input_1\", \"sensor.node_1_input_2\", \"sensor.node_1_input_3\", \"sensor.node_1_input_4\", \"sensor.node_1_input_5\", \"sensor.node_1_input_6\", \"sensor.node_1_output_13\", \"sensor.node_1_output_14\", \"sensor.node_1_output_15\", \"sensor.node_1_output_16\"] %}\n{% set ns = namespace(present=0, missing=0, unknown=0, unavailable=0) %}\n{% for id in ids %}\n  {% if states[id] is none %}{% set ns.missing = ns.missing + 1 %}\n  {% elif states(id) == 'unknown' %}{% set ns.unknown = ns.unknown + 1 %}\n  {% elif states(id) == 'unavailable' %}{% set ns.unavailable = ns.unavailable + 1 %}\n  {% else %}{% set ns.present = ns.present + 1 %}{% endif %}\n{% endfor %}\n**UVR16X2:** {% if ns.missing or ns.unknown or ns.unavailable %}Quelle prüfen.\n\n**Fehlend: {{ ns.missing }}** · **Unbekannt: {{ ns.unknown }}** · **Nicht verfügbar: {{ ns.unavailable }}** · Mit gemeldetem Wert: {{ ns.present }}.\n\n„Fehlend“ bedeutet: In Home Assistant ist kein Zustandsobjekt vorhanden. Unbekannte oder nicht verfügbare Werte sind keine bestätigten Aus-Zustände oder Nullmessungen.\n{% else %}Für alle {{ ids | length }} Werte ist ein Zustand vorhanden. Das bestätigt keine aktuelle Geräteverbindung.{% endif %}\n"
+            },
+            {
+              "type": "markdown",
+              "title": "Sechs Eingänge · vier Ausgänge",
+              "content": "{% set ids = [\"sensor.node_1_input_1\", \"sensor.node_1_input_2\", \"sensor.node_1_input_3\", \"sensor.node_1_input_4\", \"sensor.node_1_input_5\", \"sensor.node_1_input_6\", \"sensor.node_1_output_13\", \"sensor.node_1_output_14\", \"sensor.node_1_output_15\", \"sensor.node_1_output_16\"] %}\n| Wert | Gemeldeter Zustand |\n| :-- | :-- |\n{% for id in ids %}\n{% set value = states(id) %}\n| {{ (state_attr(id, 'friendly_name') or id) | string | e | replace('|', '&#124;') | replace('\\n', ' ') }} | {% if states[id] is none %}Fehlend{% elif value == 'unknown' %}Unbekannt{% elif value == 'unavailable' %}Nicht verfügbar{% else %}{{ value | string | e | replace('|', '&#124;') | replace('\\n', ' ') }} {{ (state_attr(id, 'unit_of_measurement') or '') | string | e | replace('|', '&#124;') | replace('\\n', ' ') }}{% endif %} |\n{% endfor %}\n\n„Fehlend“: kein Zustandsobjekt in Home Assistant. „Unbekannt“ und „Nicht verfügbar“ bleiben getrennt; vorhandene Werte belegen keine aktuelle Geräteverbindung."
+            },
+            {
+              "type": "markdown",
+              "content": "Die UVR-Karten behalten ihre ursprünglichen Quellen. Bei fehlenden Werten ist die Anbindung dieser Quelle zu prüfen; Messwerte anderer Geräte werden nicht als Ersatz verwendet.\n\n[Speicher, Pumpen und Mischer](/dashboard-heizung/elco-kessel)"
+            }
+          ]
         }
-      ]
+      ],
+      "path": "mqtt-diagnose",
+      "subview": true,
+      "back_path": "/dashboard-heizung/main"
     }
   ],
   "title": "Heizung"
