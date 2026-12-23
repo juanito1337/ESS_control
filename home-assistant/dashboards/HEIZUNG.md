@@ -31,3 +31,22 @@ Die Statusvorlagen unterscheiden **Fehlend** (kein Zustandsobjekt in Home Assist
 Die zehn bisherigen UVR-Quellen – sechs Eingänge und vier Ausgänge – bleiben erhalten. Hinweise auf fehlende oder nicht verfügbare Daten erscheinen abhängig vom gemeldeten Zustand. Die tatsächliche UVR-Anbindung muss weiterhin live geprüft werden.
 
 Ein aktuelles Raum-/Bereichsregister liegt nicht vor; neue Raumzuordnungen wurden nicht ergänzt. Die lokalen Struktur- und Vorlagenprüfungen ersetzen keine Abnahme im Home-Assistant-Browser. Live-Import und Darstellungsprüfung auf Smartphone, iPad und Desktop stehen noch aus.
+
+## Abgleich mit EMS-ESP vom 23.12.2026
+
+Die beiden Temperaturkacheln wurden anhand der offiziellen [Entitätsreferenz](https://emsesp.org/de/Modbus-Entity-Registers) fachlich berichtigt:
+
+| Bestehende Entität | Anzeigename |
+| --- | --- |
+| `sensor.boiler_hptc0` | Wärmeträger Rücklauf (TC0) |
+| `sensor.boiler_hptc1` | Wärmeträger Vorlauf (TC1) |
+
+Die vorherige Bezeichnung „Kältemittel“ war für diese EMS-ESP-Kurznamen unzutreffend. Die Datenquellen bleiben erhalten; die genaue Einbausituation ist weiterhin am Gerätemodell zu prüfen.
+
+Für die weitere Live-Prüfung:
+
+- **Gerätezuordnung:** Entitätsregister und MQTT-Discovery müssen jeden Wert dem richtigen Gateway zuordnen. Kurze und lange Namensformate sind dokumentiert; ähnliche Namen allein bestätigen keine Zuordnung. Insbesondere die generischen `system_*`-Werte und die beiden gedämpften Außentemperaturen bleiben zu klären. Siehe [MQTT-Einrichtung](https://emsesp.org/de/Configuring).
+- **Verfügbarkeit:** MQTT-Verbindung, EMS-Busstatus und frische Heartbeat-Nachrichten getrennt prüfen. Das [MQTT-Handbuch](https://emsesp.org/de/MQTT) beschreibt `status`, `heartbeat` und `bus_status`; ein gespeicherter Messwert genügt nicht als Verbindungsnachweis.
+- **Fehlende Werte:** In EMS-ESP Geräte und Anpassungen vergleichen: Welche Werte werden tatsächlich geliefert, welche sind ausgeblendet oder von MQTT ausgeschlossen? Die allgemeine Entitätsliste beweist keine Unterstützung durch das konkrete Gerät. Siehe [Entitäten anpassen](https://emsesp.org/de/Configuring).
+
+Firmwareversion, erkannte Gerätemodelle und Produkt-IDs sind vor weiteren Ergänzungen zu erfassen. Dieser Dokumentationsabgleich ersetzt keine Live-Prüfung und verändert keine Heizungssteuerung.

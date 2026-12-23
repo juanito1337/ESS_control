@@ -614,7 +614,7 @@
                 "columns": 12,
                 "rows": 1
               },
-              "name": "Kältemittel Vorlauf (TC1)",
+              "name": "Wärmeträger Vorlauf (TC1)",
               "icon": "mdi:thermometer",
               "tap_action": {
                 "action": "none"
@@ -642,7 +642,7 @@
                 "columns": 12,
                 "rows": 1
               },
-              "name": "Kältemittel Rücklauf (TC0)",
+              "name": "Wärmeträger Rücklauf (TC0)",
               "icon": "mdi:thermometer",
               "tap_action": {
                 "action": "none"
